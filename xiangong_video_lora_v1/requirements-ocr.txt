@@ -1,0 +1,3 @@
+# Optional, validated on Windows CPU / Python 3.12.14. Keep separate from the training env.
+paddlepaddle==3.2.1
+paddleocr==3.5.0

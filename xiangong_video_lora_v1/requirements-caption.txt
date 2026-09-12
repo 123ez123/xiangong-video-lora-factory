@@ -1,0 +1,4 @@
+# Optional production Caption backend. PyTorch is supplied by the GPU image.
+transformers>=4.49,<5
+accelerate>=1.2,<2
+qwen-vl-utils>=0.0.8,<1

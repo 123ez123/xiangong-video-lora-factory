@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import uuid
+import tempfile
+import zipfile
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
+
+from app.config import settings
+from app.jobs import Job, store
+from app.pipeline.caption import apply_caption_review
+from app.pipeline.crop import apply_crop_manifest
+from app.pipeline.orchestrator import continue_training, run_job, start_model_training
+
+
+worker_lock = asyncio.Lock()
+tasks: set[asyncio.Task] = set()
+
+
+async def execute_job(job_id: str) -> None:
+    # One training process per app instance; never compete for the same GPU.
+    async with worker_lock:
+        await asyncio.to_thread(run_job, job_id)
+
+
+async def execute_training(job_id: str) -> None:
+    async with worker_lock:
+        await asyncio.to_thread(continue_training, job_id)
+
+
+async def execute_model_training(job_id: str) -> None:
+    async with worker_lock:
+        await asyncio.to_thread(start_model_training, job_id)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    for path in settings.data_root.glob('*/job.json'):
+        job = store.get(path.parent.name)
+        if job and job.status in {'queued', 'running', 'queued_training'}:
+            store.update(job.id, status='failed', stage='任务中断', message='服务已重启，请重新提交任务')
+    yield
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
+static_dir = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(static_dir / "index.html")
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"ok": True, "trainer_backend": settings.trainer_backend, "base_model": settings.base_model_id,
+            "caption_backend": settings.caption_backend}
+
+
+def safe_name(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_\-\u4e00-\u9fff]+", "_", raw.strip()).strip("_")
+    return cleaned[:48] or "project"
+
+
+@app.post("/api/jobs")
+async def create_job(
+    video: UploadFile = File(...),
+    mode: str = Form("auto"),
+    project_name: str = Form("project"),
+) -> dict:
+    if mode not in {"auto", "style", "character"}:
+        raise HTTPException(400, "mode 必须是 auto/style/character")
+    suffix = Path(video.filename or "input.mp4").suffix.lower()
+    if suffix not in {".mp4", ".mov", ".mkv", ".avi", ".webm"}:
+        raise HTTPException(400, "暂只支持 MP4/MOV/MKV/AVI/WEBM")
+
+    job_id = uuid.uuid4().hex[:12]
+    name = safe_name(project_name)
+    job_dir = store.job_dir(job_id)
+    input_dir = job_dir / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"input{suffix}"
+    target = input_dir / filename
+
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    written = 0
+    try:
+        with target.open("wb") as f:
+            while chunk := await video.read(1024 * 1024):
+                written += len(chunk)
+                if written > max_bytes:
+                    raise HTTPException(413, f"视频超过 {settings.max_upload_mb} MB")
+                f.write(chunk)
+        if not written:
+            raise HTTPException(400, "视频文件为空")
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        await video.close()
+
+    job = Job(id=job_id, mode=mode, name=name, video_filename=filename)
+    store.save(job)
+    task = asyncio.create_task(execute_job(job_id))
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+    return {"job_id": job_id}
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str) -> dict:
+    job = store.get(job_id)
+    if not job:
+        raise HTTPException(404, "任务不存在")
+    return job.__dict__
+
+
+class CropFrame(BaseModel):
+    output: str
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+class CropSubmission(BaseModel):
+    images: list[CropFrame]
+
+
+class CaptionFrame(BaseModel):
+    image: str
+    caption: str
+
+
+class CaptionSubmission(BaseModel):
+    images: list[CaptionFrame]
+
+
+@app.get('/api/jobs/{job_id}/crops')
+def get_crops(job_id: str) -> dict:
+    job = store.get(job_id)
+    if not job:
+        raise HTTPException(404, '任务不存在')
+    path = store.job_dir(job_id) / 'crops.json'
+    if not path.is_file():
+        raise HTTPException(404, '裁切记录不存在')
+    return json.loads(path.read_text(encoding='utf8'))
+
+
+@app.get('/api/jobs/{job_id}/crop-image/{kind}/{filename}')
+def get_crop_image(job_id: str, kind: str, filename: str) -> FileResponse:
+    if kind not in {'crop_sources', 'training'} or Path(filename).name != filename:
+        raise HTTPException(400, '非法图片路径')
+    path = store.job_dir(job_id) / kind / filename
+    if not path.is_file():
+        raise HTTPException(404, '图片不存在')
+    return FileResponse(path, media_type='image/jpeg')
+
+
+@app.post('/api/jobs/{job_id}/crops')
+async def confirm_crops(job_id: str, submission: CropSubmission) -> dict:
+    job = store.get(job_id)
+    if not job:
+        raise HTTPException(404, '任务不存在')
+    if job.status != 'crop_review':
+        raise HTTPException(409, '任务当前不在裁切审核阶段')
+    try:
+        apply_crop_manifest(store.job_dir(job_id), [item.model_dump() for item in submission.images])
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    store.update(job_id, status='queued_training', stage='等待训练', progress=68, message='裁切已确认，等待训练')
+    task = asyncio.create_task(execute_training(job_id))
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+    return {'ok': True}
+
+
+@app.get('/api/jobs/{job_id}/captions')
+def get_captions(job_id: str) -> dict:
+    job = store.get(job_id)
+    if not job:
+        raise HTTPException(404, '任务不存在')
+    path = store.job_dir(job_id) / 'captions.json'
+    if not path.is_file():
+        raise HTTPException(404, 'Caption 记录不存在')
+    return json.loads(path.read_text(encoding='utf8'))
+
+
+@app.post('/api/jobs/{job_id}/captions')
+async def confirm_captions(job_id: str, submission: CaptionSubmission) -> dict:
+    job = store.get(job_id)
+    if not job:
+        raise HTTPException(404, '任务不存在')
+    if job.status != 'caption_review':
+        raise HTTPException(409, '任务当前不在 Caption 审核阶段')
+    trigger = f"vlf_{job.name.lower().replace(' ', '_')[:24]}"
+    try:
+        apply_caption_review(
+            store.job_dir(job_id) / 'metadata.csv',
+            store.job_dir(job_id),
+            [item.model_dump() for item in submission.images],
+            trigger,
+        )
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    store.update(job_id, status='queued_training', stage='等待训练', progress=74, message='Caption 已确认，等待训练')
+    task = asyncio.create_task(execute_model_training(job_id))
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+    return {'ok': True}
+
+
+@app.get("/api/jobs/{job_id}/download")
+def download_result(job_id: str) -> FileResponse:
+    job = store.get(job_id)
+    if not job:
+        raise HTTPException(404, "任务不存在")
+    if job.status not in {'completed', 'dryrun_done', 'review_required'}:
+        raise HTTPException(409, "任务尚未完成，不能下载部分结果")
+    root = store.job_dir(job_id)
+    # Unique archives prevent concurrent downloads from overwriting one another.
+    with tempfile.NamedTemporaryFile(suffix='.zip', dir=root, delete=False) as f:
+        archive = Path(f.name)
+    try:
+        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
+            for name in ('final', 'training', 'crop_sources', 'subtitle_masks', 'repairs', 'metadata.csv', 'captions.json', 'caption-cache.json', 'job.json', 'config.json',
+                         'selection.json', 'crops.json', 'scenes.json', 'training.log', 'failure.log',
+                         'command.json', 'preflight.json', 'preflight-stage1.json', 'preflight-stage2.json',
+                         'train-help.txt', 'official-Qwen-Image-2512.sh', 'resources.json',
+                         'preprocess.log', 'resources-preprocess.json', 'resources-training.json'):
+                item = root / name
+                for path in sorted(item.rglob('*')) if item.is_dir() else [item]:
+                    if path.is_file() and not path.is_symlink():
+                        z.write(path, path.relative_to(root).as_posix())
+    except BaseException:
+        archive.unlink(missing_ok=True)
+        raise
+    return FileResponse(archive, filename=f'{job.name}_result.zip',
+                        background=BackgroundTask(archive.unlink, missing_ok=True))
+
+
+@app.get('/api/jobs/{job_id}/lora')
+def download_lora(job_id: str) -> FileResponse:
+    job = store.get(job_id)
+    if not job:
+        raise HTTPException(404, '任务不存在')
+    if job.status != 'completed':
+        raise HTTPException(409, '尚未生成真实 LoRA')
+    path = Path(job.outputs.get('result', '')).resolve()
+    root = (store.job_dir(job_id) / 'final').resolve()
+    if not path.is_relative_to(root) or path.suffix != '.safetensors' or not path.is_file():
+        raise HTTPException(404, 'LoRA 文件不存在')
+    return FileResponse(path, filename=path.name, media_type='application/octet-stream')

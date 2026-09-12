@@ -1,0 +1,12 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+python-multipart>=0.0.9
+pydantic-settings>=2.4
+opencv-python-headless>=4.10
+numpy>=1.26
+Pillow>=10.4
+scenedetect>=0.6.4,<0.7
+pytest>=8.3
+httpx>=0.28,<1
+safetensors>=0.5,<1
+psutil>=6,<8

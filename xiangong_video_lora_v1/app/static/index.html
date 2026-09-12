@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Video LoRA Factory</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-dot"></span>Video LoRA Factory</div>
+      <div id="health" class="health">检查环境…</div>
+    </header>
+
+    <section id="createView" class="hero">
+      <div class="eyebrow">Qwen-Image · Video → LoRA</div>
+      <h1>把视频变成可复用的 LoRA</h1>
+      <p class="sub">上传视频，提取训练画面。</p>
+
+      <form id="jobForm" class="card">
+        <label id="dropzone" class="dropzone">
+          <input id="video" name="video" type="file" accept="video/*" required class="visually-hidden" />
+          <div class="drop-icon">＋</div>
+          <div id="dropTitle" class="drop-title">拖入一个视频</div>
+          <div id="dropMeta" class="drop-meta">MP4 / MOV / MKV · 点击也可以选择</div>
+        </label>
+
+        <div class="mode-wrap">
+          <div class="field-label">训练类型</div>
+          <div class="segmented" role="radiogroup" aria-label="训练类型">
+            <label><input type="radio" name="mode" value="auto" checked /><span>AUTO</span></label>
+            <label><input type="radio" name="mode" value="style" /><span>风格</span></label>
+            <label><input type="radio" name="mode" value="character" /><span>人物</span></label>
+          </div>
+          <div id="modeHint" class="hint">自动模式：V1 先按风格数据集流程运行，后续接角色聚类。</div>
+        </div>
+
+        <details class="advanced">
+          <summary>高级设置</summary>
+        <div class="field-row">
+          <div class="field grow">
+            <label for="projectName">项目名称</label>
+            <input id="projectName" name="project_name" placeholder="例如：StarCard_EP01" value="project" />
+          </div>
+        </div>
+
+
+          <div class="advanced-body">V1 的 Rank、学习率、Epoch、GPU 与字幕策略由服务器配置统一控制，避免主页面堆参数。</div>
+        </details>
+
+        <button id="submitBtn" class="primary" type="submit">开始训练</button>
+        <div id="formError" class="error" role="alert"></div>
+      </form>
+    </section>
+
+    <section id="progressView" class="progress-view hidden">
+      <div class="progress-head">
+        <div>
+          <div class="eyebrow">当前任务</div>
+          <h2 id="jobTitle" aria-live="polite">正在准备</h2>
+          <p id="jobMessage" class="sub compact"></p>
+        </div>
+        <div id="percent" class="percent">0%</div>
+      </div>
+
+      <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+
+      <div class="metrics">
+        <div class="metric"><span>镜头</span><strong id="sceneCount">—</strong></div>
+        <div class="metric"><span>训练帧</span><strong id="frameCount">—</strong></div>
+        <div class="metric"><span>字幕风险</span><strong id="subtitleCount">—</strong></div>
+      </div>
+
+      <section id="cropReview" class="crop-review hidden" aria-labelledby="cropTitle">
+        <div class="crop-head">
+          <div>
+            <div class="eyebrow">训练图片</div>
+            <h3 id="cropTitle">检查固定比例裁切</h3>
+          </div>
+          <strong id="cropCounter">—</strong>
+        </div>
+        <p class="crop-help">拖动画面调整位置，滚轮或触控板缩放。确认后才会开始训练。</p>
+        <div class="crop-stage"><canvas id="cropCanvas"></canvas></div>
+        <label class="crop-zoom" for="cropZoom"><span>缩放</span><input id="cropZoom" type="range" min="100" max="300" value="100" /></label>
+        <div class="crop-controls">
+          <button id="cropPrev" class="ghost compact-btn" type="button">上一张</button>
+          <button id="cropReset" class="ghost compact-btn" type="button">恢复自动</button>
+          <button id="cropNext" class="ghost compact-btn" type="button">下一张</button>
+        </div>
+        <div id="cropStrip" class="crop-strip" aria-label="训练图片列表"></div>
+        <button id="cropConfirm" class="primary" type="button">确认裁切并继续训练</button>
+        <div id="cropError" class="error" role="alert"></div>
+      </section>
+
+      <section id="captionReview" class="caption-review hidden" aria-labelledby="captionTitle">
+        <div class="crop-head">
+          <div>
+            <div class="eyebrow">视觉打标</div>
+            <h3 id="captionTitle">检查图片描述</h3>
+          </div>
+          <strong id="captionCounter">—</strong>
+        </div>
+        <p class="crop-help">检查描述是否忠于画面。可以直接修改；确认后才会开始训练。</p>
+        <div id="captionList" class="caption-list"></div>
+        <button id="captionConfirm" class="primary" type="button">确认描述并继续训练</button>
+        <div id="captionError" class="error" role="alert"></div>
+      </section>
+
+      <div id="resultCard" class="result-card hidden">
+        <div>
+          <div id="resultTitle" class="result-title">任务已完成</div>
+          <div id="resultText" class="result-text"></div>
+        </div>
+        <a id="downloadBtn" class="secondary" href="#">下载结果</a>
+      </div>
+
+      <div id="reviewCard" class="review-card hidden">
+        <div class="result-title">人物模式需要下一阶段联调</div>
+        <div class="result-text">预处理已完成。V1 暂不假装自动识别动画角色；请让 Codex 接入可靠的角色检测与跨镜头聚类后，再解除这个审核门槛。</div>
+      </div>
+
+      <details class="advanced"><summary>更多</summary><a id="bundleBtn" class="hidden" href="#">下载数据集与完整记录</a><pre id="jobDetails"></pre></details>
+      <button id="newJob" class="ghost hidden">新建任务</button>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

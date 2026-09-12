@@ -1,0 +1,359 @@
+const $ = (id) => document.getElementById(id);
+const form = $("jobForm");
+const video = $("video");
+const dropzone = $("dropzone");
+const submitBtn = $("submitBtn");
+let timer = null;
+let cropSession = null;
+let cropJobId = null;
+let cropIndex = 0;
+let cropImage = null;
+let dragPoint = null;
+let captionSession = null;
+let captionJobId = null;
+
+async function checkHealth() {
+  try {
+    const r = await fetch('/api/health');
+    const d = await r.json();
+    $("health").textContent = `${d.base_model} · ${d.trainer_backend}`;
+  } catch {
+    $("health").textContent = '服务未连接';
+  }
+}
+checkHealth();
+
+["dragenter", "dragover"].forEach(evt => dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.add('drag'); }));
+["dragleave", "drop"].forEach(evt => dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.remove('drag'); }));
+dropzone.addEventListener('drop', e => {
+  if (e.dataTransfer.files.length) {
+    video.files = e.dataTransfer.files;
+    reflectFile();
+  }
+});
+video.addEventListener('change', reflectFile);
+function reflectFile(){
+  const f = video.files[0];
+  if(!f) return;
+  $("dropTitle").textContent = f.name;
+  $("dropMeta").textContent = `${(f.size/1024/1024).toFixed(1)} MB · 点击可更换`;
+  const raw = f.name.replace(/\.[^.]+$/, '').replace(/[^\w\u4e00-\u9fff-]+/g, '_');
+  if ($("projectName").value === 'project') $("projectName").value = raw.slice(0, 40) || 'project';
+}
+
+document.querySelectorAll('input[name="mode"]').forEach(el => el.addEventListener('change', () => {
+  const mode = document.querySelector('input[name="mode"]:checked').value;
+  const hints = {
+    auto: '自动模式：V1 先按风格数据集流程运行，后续接角色聚类。',
+    style: '风格模式：增加场景/景别变化，避免单一角色占比过高。',
+    character: '人物模式：V1 会先完成预处理，但在角色聚类接入前会停在审核阶段。'
+  };
+  $("modeHint").textContent = hints[mode];
+}));
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $("formError").textContent = '';
+  if (!video.files[0]) { $("formError").textContent = '请先选择视频。'; return; }
+  submitBtn.disabled = true;
+  submitBtn.textContent = '上传中…';
+  const fd = new FormData(form);
+  fd.set('video', video.files[0]);
+  try {
+    const r = await fetch('/api/jobs', { method:'POST', body:fd });
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.detail || '创建任务失败');
+    $("createView").classList.add('hidden');
+    $("progressView").classList.remove('hidden');
+    localStorage.setItem('activeJob', d.job_id);
+    poll(d.job_id);
+  } catch(err){
+    $("formError").textContent = err.message;
+    submitBtn.disabled = false;
+    submitBtn.textContent = '开始训练';
+  }
+});
+
+async function poll(jobId){
+  clearTimeout(timer);
+  try {
+    const r = await fetch(`/api/jobs/${jobId}`);
+    if (!r.ok) throw new Error(r.status === 404 ? '任务不存在' : '进度连接失败');
+    const j = await r.json();
+    $("jobTitle").textContent = j.stage || '处理中';
+    $("jobMessage").textContent = j.message || '';
+    $("percent").textContent = `${j.progress || 0}%`;
+    $("progressBar").style.width = `${j.progress || 0}%`;
+    $("sceneCount").textContent = j.stats?.scenes ?? '—';
+    $("frameCount").textContent = j.stats?.selected_frames ?? '—';
+    $("subtitleCount").textContent = j.stats?.subtitle_flagged ?? '—';
+    $("jobDetails").textContent = JSON.stringify({stats:j.stats, outputs:j.outputs, error:j.error}, null, 2);
+    const terminal = ['completed','dryrun_done','failed','review_required'].includes(j.status);
+    $("progressBar").classList.toggle('running', !terminal && !['crop_review','caption_review'].includes(j.status));
+    if (j.status === 'crop_review') {
+      $("cropReview").classList.remove('hidden');
+      $("captionReview").classList.add('hidden');
+      $("resultCard").classList.add('hidden');
+      $("newJob").classList.remove('hidden');
+      await loadCropReview(jobId);
+      return;
+    }
+    $("cropReview").classList.add('hidden');
+    if (j.status === 'caption_review') {
+      $("captionReview").classList.remove('hidden');
+      $("resultCard").classList.add('hidden');
+      $("newJob").classList.remove('hidden');
+      await loadCaptionReview(jobId);
+      return;
+    }
+    $("captionReview").classList.add('hidden');
+    if (terminal) {
+      $("newJob").classList.remove('hidden');
+      $("resultCard").classList.remove('hidden');
+      if (j.status === 'failed') {
+        $("resultTitle").textContent = '任务失败';
+        $("resultText").textContent = j.message;
+        $("downloadBtn").classList.add('hidden');
+      } else {
+        $("bundleBtn").href = `/api/jobs/${jobId}/download`;
+        $("bundleBtn").classList.remove('hidden');
+        $("resultTitle").textContent = j.status === 'completed' ? 'LoRA 已生成 · 待评测' : j.status === 'review_required' ? '人物数据集待审核' : '预处理已完成';
+        $("resultText").textContent = j.status === 'completed' ? '下载最新 checkpoint；尚未进行质量推荐。' : j.status === 'dryrun_done' ? 'dry-run 验证完成，未执行 GPU 训练。' : '角色识别尚未接入，未开始人物训练。';
+        $("downloadBtn").textContent = j.status === 'completed' ? '下载 LoRA' : '下载数据集';
+        $("downloadBtn").href = `/api/jobs/${jobId}/${j.status === 'completed' ? 'lora' : 'download'}`;
+      }
+      return;
+    }
+  } catch (err) {
+    $("jobMessage").textContent = `${err.message}，正在重试…`;
+    $("newJob").classList.remove('hidden');
+  }
+  timer = setTimeout(() => poll(jobId), 1500);
+}
+
+async function loadCropReview(jobId) {
+  if (cropSession && cropJobId === jobId) return;
+  const r = await fetch(`/api/jobs/${jobId}/crops`);
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.detail || '无法读取裁切图片');
+  data.images.forEach(frame => frame.initial = {x:frame.x, y:frame.y, width:frame.width, height:frame.height});
+  cropSession = data;
+  cropJobId = jobId;
+  cropIndex = 0;
+  buildCropStrip();
+  await showCrop(0);
+}
+
+function cropUrl(frame, source=true) {
+  const path = source ? frame.source : frame.output;
+  const bits = path.split('/');
+  return `/api/jobs/${cropJobId}/crop-image/${bits[0]}/${encodeURIComponent(bits.at(-1))}`;
+}
+
+function buildCropStrip() {
+  const strip = $("cropStrip");
+  strip.replaceChildren();
+  cropSession.images.forEach((frame, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'crop-thumb';
+    button.setAttribute('aria-label', `第 ${index + 1} 张`);
+    const img = document.createElement('img');
+    img.src = cropUrl(frame, false);
+    img.alt = '';
+    button.appendChild(img);
+    button.addEventListener('click', () => showCrop(index));
+    strip.appendChild(button);
+  });
+}
+
+async function showCrop(index) {
+  if (!cropSession) return;
+  cropIndex = (index + cropSession.images.length) % cropSession.images.length;
+  const frame = cropSession.images[cropIndex];
+  cropImage = new Image();
+  cropImage.src = cropUrl(frame, true);
+  await cropImage.decode();
+  const canvas = $("cropCanvas");
+  canvas.width = Math.min(cropSession.target_width, 900);
+  canvas.height = Math.round(canvas.width * cropSession.target_height / cropSession.target_width);
+  $("cropCounter").textContent = `${cropIndex + 1} / ${cropSession.images.length}`;
+  document.querySelectorAll('.crop-thumb').forEach((el, i) => el.classList.toggle('active', i === cropIndex));
+  document.querySelectorAll('.crop-thumb')[cropIndex]?.scrollIntoView({block:'nearest', inline:'nearest'});
+  reflectZoom();
+  drawCrop();
+}
+
+function drawCrop() {
+  if (!cropImage || !cropSession) return;
+  const frame = cropSession.images[cropIndex];
+  const canvas = $("cropCanvas");
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(cropImage, frame.x, frame.y, frame.width, frame.height, 0, 0, canvas.width, canvas.height);
+}
+
+function reflectZoom() {
+  if (!cropSession) return;
+  const frame = cropSession.images[cropIndex];
+  $("cropZoom").value = Math.max(100, Math.min(300, Math.round(frame.initial.width / frame.width * 100)));
+}
+
+function clampCrop(frame) {
+  frame.width = Math.max(32, Math.min(frame.width, frame.source_width));
+  frame.height = frame.width * cropSession.target_height / cropSession.target_width;
+  if (frame.height > frame.source_height) {
+    frame.height = frame.source_height;
+    frame.width = frame.height * cropSession.target_width / cropSession.target_height;
+  }
+  frame.x = Math.max(0, Math.min(frame.x, frame.source_width - frame.width));
+  frame.y = Math.max(0, Math.min(frame.y, frame.source_height - frame.height));
+}
+
+const cropCanvas = $("cropCanvas");
+cropCanvas.addEventListener('pointerdown', e => {
+  if (!cropSession) return;
+  dragPoint = {x:e.clientX, y:e.clientY};
+  cropCanvas.setPointerCapture(e.pointerId);
+  cropCanvas.classList.add('dragging');
+});
+cropCanvas.addEventListener('pointermove', e => {
+  if (!dragPoint || !cropSession) return;
+  const frame = cropSession.images[cropIndex];
+  const rect = cropCanvas.getBoundingClientRect();
+  frame.x -= (e.clientX - dragPoint.x) * frame.width / rect.width;
+  frame.y -= (e.clientY - dragPoint.y) * frame.height / rect.height;
+  dragPoint = {x:e.clientX, y:e.clientY};
+  clampCrop(frame);
+  drawCrop();
+});
+['pointerup','pointercancel'].forEach(type => cropCanvas.addEventListener(type, () => {
+  dragPoint = null;
+  cropCanvas.classList.remove('dragging');
+}));
+cropCanvas.addEventListener('wheel', e => {
+  if (!cropSession) return;
+  e.preventDefault();
+  const frame = cropSession.images[cropIndex];
+  const oldW = frame.width, oldH = frame.height;
+  const factor = e.deltaY > 0 ? 1.08 : 0.92;
+  frame.width *= factor;
+  frame.height = frame.width * cropSession.target_height / cropSession.target_width;
+  frame.x -= (frame.width - oldW) / 2;
+  frame.y -= (frame.height - oldH) / 2;
+  clampCrop(frame);
+  reflectZoom();
+  drawCrop();
+}, {passive:false});
+
+$("cropZoom").addEventListener('input', e => {
+  if (!cropSession) return;
+  const frame = cropSession.images[cropIndex];
+  const centreX = frame.x + frame.width / 2;
+  const centreY = frame.y + frame.height / 2;
+  frame.width = frame.initial.width * 100 / Number(e.target.value);
+  frame.height = frame.width * cropSession.target_height / cropSession.target_width;
+  frame.x = centreX - frame.width / 2;
+  frame.y = centreY - frame.height / 2;
+  clampCrop(frame);
+  drawCrop();
+});
+
+$("cropPrev").addEventListener('click', () => showCrop(cropIndex - 1));
+$("cropNext").addEventListener('click', () => showCrop(cropIndex + 1));
+$("cropReset").addEventListener('click', () => {
+  const frame = cropSession.images[cropIndex];
+  Object.assign(frame, frame.initial);
+  reflectZoom();
+  drawCrop();
+});
+$("cropConfirm").addEventListener('click', async () => {
+  $("cropError").textContent = '';
+  const button = $("cropConfirm");
+  button.disabled = true;
+  button.textContent = '正在保存…';
+  const images = cropSession.images.map(({output,x,y,width,height}) => ({
+    output, x:Math.round(x), y:Math.round(y), width:Math.round(width), height:Math.round(height)
+  }));
+  try {
+    const r = await fetch(`/api/jobs/${cropJobId}/crops`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({images})});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || '保存裁切失败');
+    cropSession = null;
+    $("cropReview").classList.add('hidden');
+    poll(cropJobId);
+  } catch (err) {
+    $("cropError").textContent = err.message;
+    button.disabled = false;
+    button.textContent = '确认裁切并继续训练';
+  }
+});
+
+async function loadCaptionReview(jobId) {
+  if (captionSession && captionJobId === jobId) return;
+  const r = await fetch(`/api/jobs/${jobId}/captions`);
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.detail || '无法读取图片描述');
+  captionSession = data;
+  captionJobId = jobId;
+  $("captionCounter").textContent = data.review_flagged ? `${data.images.length} 条 · ${data.review_flagged} 条需检查` : `${data.images.length} 条`;
+  const list = $("captionList");
+  list.replaceChildren();
+  data.images.forEach((item, index) => {
+    const card = document.createElement('div');
+    card.className = 'caption-item';
+    const img = document.createElement('img');
+    const filename = item.image.split('/').at(-1);
+    img.src = `/api/jobs/${jobId}/crop-image/training/${encodeURIComponent(filename)}`;
+    img.alt = `第 ${index + 1} 张训练图片`;
+    const label = document.createElement('label');
+    const meta = document.createElement('span');
+    meta.className = 'caption-meta';
+    const score = document.createElement('span');
+    score.className = `caption-score${item.review_required ? ' flagged' : ''}`;
+    score.textContent = `质量 ${item.quality_score ?? '—'}`;
+    const issues = document.createElement('span');
+    issues.className = 'caption-issues';
+    issues.textContent = item.quality_issues?.join('；') || `第 ${index + 1} 张 Caption`;
+    meta.append(score, issues);
+    const textarea = document.createElement('textarea');
+    textarea.value = item.caption;
+    textarea.dataset.image = item.image;
+    textarea.setAttribute('aria-label', `第 ${index + 1} 张 Caption`);
+    label.append(meta, textarea);
+    card.append(img, label);
+    list.appendChild(card);
+  });
+}
+
+$("captionConfirm").addEventListener('click', async () => {
+  $("captionError").textContent = '';
+  const button = $("captionConfirm");
+  button.disabled = true;
+  button.textContent = '正在保存…';
+  const images = [...$("captionList").querySelectorAll('textarea')].map(el => ({
+    image: el.dataset.image, caption: el.value.trim()
+  }));
+  try {
+    const r = await fetch(`/api/jobs/${captionJobId}/captions`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({images})
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || '保存 Caption 失败');
+    captionSession = null;
+    $("captionReview").classList.add('hidden');
+    poll(captionJobId);
+  } catch (err) {
+    $("captionError").textContent = err.message;
+    button.disabled = false;
+    button.textContent = '确认描述并继续训练';
+  }
+});
+
+$("newJob").addEventListener('click', () => { localStorage.removeItem('activeJob'); location.reload(); });
+const activeJob = localStorage.getItem('activeJob');
+if (activeJob) {
+  $("createView").classList.add('hidden');
+  $("progressView").classList.remove('hidden');
+  poll(activeJob);
+}
