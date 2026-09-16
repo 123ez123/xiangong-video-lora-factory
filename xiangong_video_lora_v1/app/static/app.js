@@ -114,11 +114,23 @@ async function poll(jobId){
         $("resultTitle").textContent = '任务失败';
         $("resultText").textContent = j.message;
         $("downloadBtn").classList.add('hidden');
-        // A cloud submission can fail after the POST has already returned.
-        // Clear the optimistic "正在提交…" state so a terminal failure never
-        // leaves a disabled-looking action behind.
-        $("cloudTrainBtn").disabled = false;
-        $("cloudTrainBtn").classList.add('hidden');
+        // Keep a cloud resource failure retryable without rebuilding the
+        // dataset. The server checks for the cloud lifecycle record before it
+        // accepts this retry path.
+        const cloudRetryable = j.message?.includes('GPU') || j.message?.includes('云');
+        if (cloudRetryable) {
+          const cloud = await fetch('/api/cloud/status').then(r => r.json());
+          const button = $("cloudTrainBtn");
+          button.dataset.jobId = jobId;
+          button.dataset.price = cloud.price_per_hour ?? '';
+          button.dataset.balance = cloud.balance ?? '';
+          button.disabled = !cloud.configured || cloud.reachable === false;
+          button.textContent = cloud.configured ? '重新提交仙宫云训练' : `云训练尚未配置：${cloud.missing.join('、')}`;
+          button.classList.remove('hidden');
+        } else {
+          $("cloudTrainBtn").disabled = false;
+          $("cloudTrainBtn").classList.add('hidden');
+        }
       } else {
         $("bundleBtn").href = `/api/jobs/${jobId}/download`;
         $("bundleBtn").classList.remove('hidden');

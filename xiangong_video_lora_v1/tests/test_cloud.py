@@ -189,3 +189,27 @@ def test_cloud_training_refuses_too_few_images(tmp_path, monkeypatch):
         response = client.post('/api/jobs/small-job/cloud-train')
     assert response.status_code == 409
     assert '至少需要' in response.json()['detail']
+
+
+def test_cloud_training_allows_retry_after_cloud_resource_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, 'data_root', tmp_path / 'jobs')
+    key = tmp_path / 'id_ed25519'
+    key.write_text('fixture')
+    monkeypatch.setattr(settings, 'xiangong_api_token', SecretStr('token'))
+    monkeypatch.setattr(settings, 'xiangong_instance_id', 'instance-123')
+    monkeypatch.setattr(settings, 'xiangong_ssh_key_path', key)
+    job_dir = settings.data_root / 'retry-job'
+    job_dir.mkdir(parents=True)
+    (job_dir / 'cloud-lifecycle.json').write_text('[]')
+    store.save(Job(id='retry-job', mode='style', name='demo', video_filename='input.mp4',
+                   status='failed', message='可用GPU不足，请稍后重新尝试',
+                   stats={'caption_backend': 'deepseek', 'selected_frames': 20}))
+
+    async def fake_cloud_training(_job_id):
+        return None
+
+    monkeypatch.setattr('app.main.execute_cloud_training', fake_cloud_training)
+    with TestClient(app) as client:
+        response = client.post('/api/jobs/retry-job/cloud-train')
+    assert response.status_code == 200
+    assert store.get('retry-job').status == 'queued_training'

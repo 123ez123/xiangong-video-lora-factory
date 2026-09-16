@@ -329,8 +329,12 @@ async def start_cloud_train(job_id: str) -> dict:
     job = store.get(job_id)
     if not job:
         raise HTTPException(404, '任务不存在')
-    if job.status != 'dryrun_done':
-        raise HTTPException(409, '只有完成数据集审核的 dry-run 任务可以提交云训练')
+    retryable_cloud_failure = (
+        job.status == 'failed'
+        and (store.job_dir(job_id) / 'cloud-lifecycle.json').is_file()
+    )
+    if job.status != 'dryrun_done' and not retryable_cloud_failure:
+        raise HTTPException(409, '只有完成数据集审核的任务可以提交云训练')
     if job.stats.get('caption_backend') == 'template':
         raise HTTPException(409, '模板 Caption 不能用于正式云训练，请用视觉模型重新生成数据集')
     frames = int(job.stats.get('selected_frames') or 0)
