@@ -49,11 +49,14 @@ h2 { font-size:34px; letter-spacing:-.035em; margin:8px 0 6px; }
 .advanced { margin:16px 2px 0; color:var(--muted); font-size:12px; }
 .advanced summary { cursor:pointer; user-select:none; }
 .advanced-body { padding:9px 0 0; line-height:1.6; }
-.primary, .secondary, .ghost { border:0; border-radius:12px; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
+.primary, .secondary, .ghost, .danger { border:0; border-radius:12px; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
 .primary { width:100%; margin-top:18px; padding:14px 16px; background:var(--accent); color:#101216; font-weight:750; }
 .primary:disabled { opacity:.45; cursor:not-allowed; }
 .secondary { padding:10px 14px; background:var(--text); color:#101216; font-size:13px; font-weight:700; }
 .ghost { margin-top:18px; padding:10px 12px; background:transparent; color:var(--muted); border:1px solid var(--line); }
+.danger { padding:10px 12px; background:#432c2c; color:var(--danger); border:1px solid #68403e; }
+.danger:focus-visible { outline:3px solid #ff9a94; outline-offset:3px; }
+.ghost:disabled, .danger:disabled { opacity:.4; cursor:not-allowed; }
 .error { color:var(--danger); font-size:12px; margin-top:9px; min-height:16px; }
 .progress-view { max-width:760px; margin:0 auto; padding-top:110px; }
 .progress-head { display:flex; justify-content:space-between; align-items:flex-end; gap:20px; }
@@ -77,6 +80,7 @@ h2 { font-size:34px; letter-spacing:-.035em; margin:8px 0 6px; }
 #cropCanvas { display:block; width:100%; max-height:540px; object-fit:contain; cursor:grab; touch-action:none; }
 #cropCanvas.dragging { cursor:grabbing; }
 .crop-controls { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+.crop-review-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
 .compact-btn { margin:0; }
 .crop-zoom { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:12px; margin-top:12px; color:var(--muted); font-size:12px; }
 .crop-zoom input { width:100%; accent-color:var(--text); }

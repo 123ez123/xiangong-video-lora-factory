@@ -1,4 +1,5 @@
 import json
+import csv
 
 import cv2
 import numpy as np
@@ -87,3 +88,46 @@ def test_review_requires_every_image(tmp_path):
         assert '全部裁切图片' in str(exc)
     else:
         raise AssertionError('partial review must fail')
+
+
+def test_review_can_remove_a_bad_training_frame(tmp_path, monkeypatch):
+    from app.config import settings
+    from app.pipeline.dataset import build_dataset
+    from app.pipeline.quality import FrameQuality
+
+    monkeypatch.setattr(settings, 'crop_width', 256)
+    monkeypatch.setattr(settings, 'crop_height', 256)
+    sources = []
+    for index, value in enumerate((60, 180), 1):
+        source = tmp_path / f'source-{index}.jpg'
+        cv2.imencode('.jpg', np.full((300, 400, 3), value, dtype=np.uint8))[1].tofile(source)
+        sources.append(FrameQuality(source, 100, 0, 0 if index == 1 else ((1 << 64) - 1)))
+    build_dataset(sources, tmp_path, 'style', 'demo')
+    manifest = json.loads((tmp_path / 'crops.json').read_text(encoding='utf8'))
+    removed = manifest['images'][0]
+    kept = manifest['images'][1]
+
+    apply_crop_manifest(tmp_path, [{
+        'output': kept['output'], 'x': kept['x'], 'y': kept['y'],
+        'width': kept['width'], 'height': kept['height'],
+    }], deleted=[removed['output']])
+
+    saved = json.loads((tmp_path / 'crops.json').read_text(encoding='utf8'))
+    rows = list(csv.DictReader((tmp_path / 'metadata.csv').open(encoding='utf8')))
+    assert [item['output'] for item in saved['images']] == [kept['output']]
+    assert [row['image'] for row in rows] == [kept['output']]
+    assert not (tmp_path / removed['output']).exists()
+    assert (tmp_path / 'rejected_manual' / removed['output']).is_file()
+
+
+def test_review_cannot_remove_every_training_frame(tmp_path):
+    (tmp_path / 'crops.json').write_text(json.dumps({
+        'target_width': 1024, 'target_height': 1024,
+        'images': [{'source': 'crop_sources/a.jpg', 'output': 'training/a.jpg'}],
+    }), encoding='utf8')
+    try:
+        apply_crop_manifest(tmp_path, [], deleted=['training/a.jpg'])
+    except ValueError as exc:
+        assert '至少保留一张' in str(exc)
+    else:
+        raise AssertionError('removing every frame must fail')

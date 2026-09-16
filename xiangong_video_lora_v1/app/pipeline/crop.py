@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import csv
 import json
 from pathlib import Path
+import shutil
 
 import cv2
 import numpy as np
@@ -114,19 +116,27 @@ def crop_image(source: Path, output: Path, target_width: int, target_height: int
     )
 
 
-def apply_crop_manifest(job_dir: Path, submitted: list[dict]) -> dict:
+def apply_crop_manifest(job_dir: Path, submitted: list[dict], deleted: list[str] | None = None) -> dict:
     manifest_path = job_dir / 'crops.json'
     manifest = json.loads(manifest_path.read_text(encoding='utf8'))
     existing = {item['output']: item for item in manifest['images']}
     received = {str(item.get('output', '')): item for item in submitted}
-    if set(received) != set(existing):
-        raise ValueError('必须提交全部裁切图片，且每张只能出现一次')
+    deleted_list = [str(item) for item in (deleted or [])]
+    deleted_set = set(deleted_list)
+    if len(received) != len(submitted) or len(deleted_set) != len(deleted_list):
+        raise ValueError('每张裁切图片只能提交一次')
+    if set(received) & deleted_set or set(received) | deleted_set != set(existing):
+        raise ValueError('必须保留或删除全部裁切图片，且每张只能出现一次')
+    if not received:
+        raise ValueError('训练集至少保留一张图片')
 
     target_width = int(manifest['target_width'])
     target_height = int(manifest['target_height'])
     target_ratio = target_width / target_height
     updated = []
     for output_name, original in existing.items():
+        if output_name in deleted_set:
+            continue
         item = received[output_name]
         source = (job_dir / original['source']).resolve()
         output = (job_dir / output_name).resolve()
@@ -154,5 +164,40 @@ def apply_crop_manifest(job_dir: Path, submitted: list[dict]) -> dict:
 
     manifest['images'] = updated
     manifest['strategy'] = 'review-confirmed-v1'
+    manifest['manual_removed'] = sorted(deleted_set)
+
+    metadata_path = job_dir / 'metadata.csv'
+    rows = list(csv.DictReader(metadata_path.open(encoding='utf8')))
+    if {row['image'] for row in rows} != set(existing):
+        raise ValueError('裁切记录与训练数据不一致')
+    temporary = metadata_path.with_suffix('.csv.tmp')
+    with temporary.open('w', newline='', encoding='utf8') as handle:
+        writer = csv.DictWriter(handle, fieldnames=['image', 'caption', 'prompt'])
+        writer.writeheader()
+        writer.writerows(row for row in rows if row['image'] in received)
+    temporary.replace(metadata_path)
+
+    selection_path = job_dir / 'selection.json'
+    if selection_path.is_file():
+        selection = json.loads(selection_path.read_text(encoding='utf8'))
+        sources = selection.get('training_sources', [])
+        if len(sources) == len(existing):
+            existing_order = [item['output'] for item in json.loads(manifest_path.read_text(encoding='utf8'))['images']]
+            selection['training_sources'] = [
+                source for output, source in zip(existing_order, sources) if output in received
+            ]
+            selection_path.write_text(json.dumps(selection, ensure_ascii=False, indent=2), encoding='utf8')
+
+    for output_name in deleted_set:
+        original = existing[output_name]
+        for relative in (original['output'], original['source']):
+            source = (job_dir / relative).resolve()
+            if not source.is_relative_to(job_dir.resolve()):
+                raise ValueError('非法删除路径')
+            if source.is_file():
+                target = job_dir / 'rejected_manual' / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(source), str(target))
+
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf8')
     return manifest

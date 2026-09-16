@@ -137,6 +137,8 @@ async function loadCropReview(jobId) {
   const data = await r.json();
   if (!r.ok) throw new Error(data.detail || '无法读取裁切图片');
   data.images.forEach(frame => frame.initial = {x:frame.x, y:frame.y, width:frame.width, height:frame.height});
+  data.deleted = [];
+  data.removed = [];
   cropSession = data;
   cropJobId = jobId;
   cropIndex = 0;
@@ -177,7 +179,8 @@ async function showCrop(index) {
   const canvas = $("cropCanvas");
   canvas.width = Math.min(cropSession.target_width, 900);
   canvas.height = Math.round(canvas.width * cropSession.target_height / cropSession.target_width);
-  $("cropCounter").textContent = `${cropIndex + 1} / ${cropSession.images.length}`;
+  $("cropCounter").textContent = `${cropIndex + 1} / ${cropSession.images.length}${cropSession.deleted.length ? ` · 已移除 ${cropSession.deleted.length}` : ''}`;
+  $("cropUndoDelete").disabled = cropSession.removed.length === 0;
   document.querySelectorAll('.crop-thumb').forEach((el, i) => el.classList.toggle('active', i === cropIndex));
   document.querySelectorAll('.crop-thumb')[cropIndex]?.scrollIntoView({block:'nearest', inline:'nearest'});
   reflectZoom();
@@ -267,6 +270,30 @@ $("cropReset").addEventListener('click', () => {
   reflectZoom();
   drawCrop();
 });
+$("cropDelete").addEventListener('click', async () => {
+  $("cropError").textContent = '';
+  if (!cropSession || cropSession.images.length <= 1) {
+    $("cropError").textContent = '训练集至少保留一张图片。';
+    return;
+  }
+  const index = cropIndex;
+  const [frame] = cropSession.images.splice(index, 1);
+  cropSession.deleted.push(frame.output);
+  cropSession.removed.push({frame, index});
+  cropIndex = Math.min(index, cropSession.images.length - 1);
+  buildCropStrip();
+  await showCrop(cropIndex);
+});
+$("cropUndoDelete").addEventListener('click', async () => {
+  $("cropError").textContent = '';
+  if (!cropSession?.removed.length) return;
+  const {frame, index} = cropSession.removed.pop();
+  const insertAt = Math.min(index, cropSession.images.length);
+  cropSession.images.splice(insertAt, 0, frame);
+  cropSession.deleted = cropSession.deleted.filter(output => output !== frame.output);
+  buildCropStrip();
+  await showCrop(insertAt);
+});
 $("cropConfirm").addEventListener('click', async () => {
   $("cropError").textContent = '';
   const button = $("cropConfirm");
@@ -276,7 +303,7 @@ $("cropConfirm").addEventListener('click', async () => {
     output, x:Math.round(x), y:Math.round(y), width:Math.round(width), height:Math.round(height)
   }));
   try {
-    const r = await fetch(`/api/jobs/${cropJobId}/crops`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({images})});
+    const r = await fetch(`/api/jobs/${cropJobId}/crops`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({images, deleted:cropSession.deleted})});
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || '保存裁切失败');
     cropSession = null;

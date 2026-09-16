@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
@@ -137,6 +137,7 @@ class CropFrame(BaseModel):
 
 class CropSubmission(BaseModel):
     images: list[CropFrame]
+    deleted: list[str] = Field(default_factory=list)
 
 
 class CaptionFrame(BaseModel):
@@ -177,10 +178,21 @@ async def confirm_crops(job_id: str, submission: CropSubmission) -> dict:
     if job.status != 'crop_review':
         raise HTTPException(409, '任务当前不在裁切审核阶段')
     try:
-        apply_crop_manifest(store.job_dir(job_id), [item.model_dump() for item in submission.images])
+        manifest = apply_crop_manifest(
+            store.job_dir(job_id),
+            [item.model_dump() for item in submission.images],
+            submission.deleted,
+        )
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         raise HTTPException(400, str(exc)) from exc
-    store.update(job_id, status='queued_training', stage='等待训练', progress=68, message='裁切已确认，等待训练')
+    store.update(
+        job_id,
+        status='queued_training',
+        stage='等待训练',
+        progress=68,
+        message=f'裁切已确认，保留 {len(manifest["images"])} 张，等待训练',
+        stats={'selected_frames': len(manifest['images']), 'manual_removed': len(submission.deleted)},
+    )
     task = asyncio.create_task(execute_training(job_id))
     tasks.add(task)
     task.add_done_callback(tasks.discard)
