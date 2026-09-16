@@ -16,7 +16,7 @@ async function checkHealth() {
   try {
     const r = await fetch('/api/health');
     const d = await r.json();
-    $("health").textContent = `${d.base_model} · ${d.trainer_backend}`;
+    $("health").textContent = `${d.base_model} · ${d.trainer_backend} · Caption ${d.caption_backend}`;
   } catch {
     $("health").textContent = '服务未连接';
   }
@@ -128,6 +128,19 @@ async function poll(jobId){
             : '角色识别尚未接入，未开始人物训练。';
         $("downloadBtn").textContent = j.status === 'completed' ? '下载 LoRA' : '下载标准数据集';
         $("downloadBtn").href = `/api/jobs/${jobId}/${j.status === 'completed' ? 'lora' : 'dataset'}`;
+        $("cloudTrainBtn").classList.add('hidden');
+        if (j.status === 'dryrun_done' && !templateData && Number(j.stats?.selected_frames || 0) >= 10) {
+          const cloud = await fetch('/api/cloud/status').then(r => r.json());
+          const button = $("cloudTrainBtn");
+          button.dataset.jobId = jobId;
+          button.dataset.price = cloud.price_per_hour ?? '';
+          button.dataset.balance = cloud.balance ?? '';
+          button.disabled = !cloud.configured || cloud.reachable === false;
+          button.textContent = cloud.configured
+            ? '开始仙宫云训练（会产生费用）'
+            : `云训练尚未配置：${cloud.missing.join('、')}`;
+          button.classList.remove('hidden');
+        }
       }
       return;
     }
@@ -417,6 +430,25 @@ $("captionConfirm").addEventListener('click', async () => {
     button.disabled = false;
     button.textContent = '确认描述并继续训练';
   }
+});
+
+$("cloudTrainBtn").addEventListener('click', async () => {
+  const button = $("cloudTrainBtn");
+  const price = button.dataset.price ? `约 ¥${button.dataset.price}/小时；` : '';
+  const balance = button.dataset.balance ? `余额 ¥${button.dataset.balance}；` : '';
+  if (!confirm(`${price}${balance}训练完成或失败后将自动关机释放 GPU。确认开始？`)) return;
+  button.disabled = true;
+  button.textContent = '正在提交…';
+  const response = await fetch(`/api/jobs/${button.dataset.jobId}/cloud-train`, {method:'POST'});
+  const data = await response.json();
+  if (!response.ok) {
+    button.disabled = false;
+    button.textContent = '开始仙宫云训练（会产生费用）';
+    $("jobMessage").textContent = data.detail || '云训练提交失败';
+    return;
+  }
+  $("resultCard").classList.add('hidden');
+  poll(button.dataset.jobId);
 });
 
 $("newJob").addEventListener('click', () => { localStorage.removeItem('activeJob'); location.reload(); });

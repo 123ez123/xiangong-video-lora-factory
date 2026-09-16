@@ -184,7 +184,7 @@ def continue_training(job_id: str) -> None:
         )
 
 
-def start_model_training(job_id: str) -> None:
+def start_model_training(job_id: str, trainer=None) -> None:
     job = store.get(job_id)
     if not job:
         return
@@ -194,7 +194,7 @@ def start_model_training(job_id: str) -> None:
     started = time.monotonic()
     try:
         _set(job_id, "准备训练", 75, "生成 Qwen-Image-2512 LoRA 训练任务", status="running")
-        trainer = get_trainer()
+        trainer = trainer or get_trainer()
         train_req = TrainRequest(
             job_dir=job_dir,
             metadata_csv=metadata_csv,

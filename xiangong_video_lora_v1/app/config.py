@@ -50,6 +50,16 @@ class Settings(BaseSettings):
     subtitle_repair_backend: str = "none"
     auto_approve_character: bool = False
 
+    cloud_provider: str = "none"
+    xiangong_api_url: str = "https://api.xiangongyun.com"
+    xiangong_api_token: SecretStr = SecretStr("")
+    xiangong_instance_id: str = ""
+    xiangong_ssh_key_path: Path = Path("")
+    xiangong_project_root: str = "/root/xiangong_video_lora_v1"
+    cloud_ready_timeout_seconds: int = 900
+    cloud_auto_release_gpu: bool = True
+    min_cloud_train_images: int = 10
+
 
 settings = Settings()
 settings.data_root.mkdir(parents=True, exist_ok=True)

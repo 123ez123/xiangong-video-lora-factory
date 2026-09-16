@@ -18,10 +18,12 @@ from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
 from app.config import settings
+from app.cloud.xiangong import XiangongClient
 from app.jobs import Job, store
 from app.pipeline.caption import apply_caption_review
 from app.pipeline.crop import apply_crop_manifest
 from app.pipeline.orchestrator import continue_training, run_job, start_model_training
+from app.trainers.xiangong import XiangongCloudTrainer
 
 
 worker_lock = asyncio.Lock()
@@ -42,6 +44,11 @@ async def execute_training(job_id: str) -> None:
 async def execute_model_training(job_id: str) -> None:
     async with worker_lock:
         await asyncio.to_thread(start_model_training, job_id)
+
+
+async def execute_cloud_training(job_id: str) -> None:
+    async with worker_lock:
+        await asyncio.to_thread(start_model_training, job_id, XiangongCloudTrainer())
 
 
 @asynccontextmanager
@@ -77,6 +84,40 @@ def index() -> FileResponse:
 def health() -> dict:
     return {"ok": True, "trainer_backend": settings.trainer_backend, "base_model": settings.base_model_id,
             "caption_backend": settings.caption_backend}
+
+
+@app.get('/api/cloud/status')
+def cloud_status() -> dict:
+    missing = []
+    if not settings.xiangong_api_token.get_secret_value().strip():
+        missing.append('XIANGONG_API_TOKEN')
+    if not settings.xiangong_instance_id.strip():
+        missing.append('XIANGONG_INSTANCE_ID')
+    if not settings.xiangong_ssh_key_path.expanduser().is_file():
+        missing.append('XIANGONG_SSH_KEY_PATH')
+    result = {
+        'configured': not missing,
+        'missing': missing,
+        'instance_id': settings.xiangong_instance_id,
+        'auto_release_gpu': settings.cloud_auto_release_gpu,
+        'minimum_images': settings.min_cloud_train_images,
+    }
+    if missing:
+        return result
+    try:
+        with XiangongClient(settings.xiangong_api_token.get_secret_value(), settings.xiangong_api_url) as client:
+            instance = client.get_instance(settings.xiangong_instance_id)
+            balance = client.balance()
+        result.update({
+            'reachable': True,
+            'instance_status': instance.get('status'),
+            'gpu_model': instance.get('gpu_model'),
+            'price_per_hour': instance.get('price_per_hour'),
+            'balance': balance.get('balance') if isinstance(balance, dict) else None,
+        })
+    except Exception as exc:
+        result.update({'reachable': False, 'error': str(exc)})
+    return result
 
 
 def safe_name(raw: str) -> str:
@@ -278,6 +319,30 @@ async def confirm_captions(job_id: str, submission: CaptionSubmission) -> dict:
         raise HTTPException(400, str(exc)) from exc
     store.update(job_id, status='queued_training', stage='等待训练', progress=74, message='Caption 已确认，等待训练')
     task = asyncio.create_task(execute_model_training(job_id))
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+    return {'ok': True}
+
+
+@app.post('/api/jobs/{job_id}/cloud-train')
+async def start_cloud_train(job_id: str) -> dict:
+    job = store.get(job_id)
+    if not job:
+        raise HTTPException(404, '任务不存在')
+    if job.status != 'dryrun_done':
+        raise HTTPException(409, '只有完成数据集审核的 dry-run 任务可以提交云训练')
+    if job.stats.get('caption_backend') == 'template':
+        raise HTTPException(409, '模板 Caption 不能用于正式云训练，请用视觉模型重新生成数据集')
+    frames = int(job.stats.get('selected_frames') or 0)
+    if frames < settings.min_cloud_train_images:
+        raise HTTPException(409, f'训练图片不足：当前 {frames} 张，至少需要 {settings.min_cloud_train_images} 张')
+    try:
+        XiangongCloudTrainer.validate_configuration()
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    store.update(job_id, status='queued_training', stage='等待云训练', progress=75,
+                 message='已提交仙宫云训练，准备启动 GPU')
+    task = asyncio.create_task(execute_cloud_training(job_id))
     tasks.add(task)
     task.add_done_callback(tasks.discard)
     return {'ok': True}
