@@ -81,7 +81,16 @@ class XiangongClient:
         deadline = time.monotonic() + timeout
         last: dict[str, Any] = {}
         while time.monotonic() < deadline:
-            last = self.get_instance(instance_id)
+            try:
+                last = self.get_instance(instance_id)
+            except XiangongAPIError as exc:
+                # A booting instance can outlive a short API/TLS hiccup.
+                # Keep polling until the configured deadline instead of
+                # abandoning a successfully accepted boot request.
+                if not str(exc).startswith('无法访问仙宫云 API:'):
+                    raise
+                time.sleep(interval)
+                continue
             if progress:
                 progress(last)
             if last.get('status') in accepted:
