@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 import re
 import uuid
@@ -307,6 +309,75 @@ def download_result(job_id: str) -> FileResponse:
         archive.unlink(missing_ok=True)
         raise
     return FileResponse(archive, filename=f'{job.name}_result.zip',
+                        background=BackgroundTask(archive.unlink, missing_ok=True))
+
+
+@app.get('/api/jobs/{job_id}/dataset')
+def download_dataset(job_id: str) -> FileResponse:
+    job = store.get(job_id)
+    if not job:
+        raise HTTPException(404, '任务不存在')
+    if job.status not in {'completed', 'dryrun_done', 'review_required'}:
+        raise HTTPException(409, '任务尚未完成，不能下载部分结果')
+    root = store.job_dir(job_id).resolve()
+    metadata_path = root / 'metadata.csv'
+    if not metadata_path.is_file():
+        raise HTTPException(404, '训练数据 metadata.csv 不存在')
+    rows = list(csv.DictReader(metadata_path.open(encoding='utf8', newline='')))
+    if not rows:
+        raise HTTPException(409, '训练数据为空')
+
+    with tempfile.NamedTemporaryFile(suffix='.zip', dir=root, delete=False) as handle:
+        archive = Path(handle.name)
+    try:
+        exported_rows = []
+        jsonl = []
+        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
+            for index, row in enumerate(rows, 1):
+                relative = Path(row.get('image', ''))
+                source = (root / relative).resolve()
+                training_root = (root / 'training').resolve()
+                if not source.is_relative_to(training_root) or not source.is_file() or source.is_symlink():
+                    raise ValueError(f'训练图片路径无效: {relative.as_posix()}')
+                stem = f'{index:04d}'
+                image_name = f'images/{stem}{source.suffix.lower()}'
+                caption = row.get('caption') or row.get('prompt') or ''
+                prompt = row.get('prompt') or caption
+                bundle.write(source, image_name)
+                bundle.writestr(f'images/{stem}.txt', caption.encode('utf8'))
+                exported_rows.append({'image': image_name, 'caption': caption, 'prompt': prompt})
+                jsonl.append(json.dumps({'file_name': image_name, 'text': prompt}, ensure_ascii=False))
+
+            stream = io.StringIO(newline='')
+            writer = csv.DictWriter(stream, fieldnames=['image', 'caption', 'prompt'])
+            writer.writeheader()
+            writer.writerows(exported_rows)
+            bundle.writestr('metadata.csv', stream.getvalue().encode('utf-8-sig'))
+            bundle.writestr('metadata.jsonl', ('\n'.join(jsonl) + '\n').encode('utf8'))
+            manifest = {
+                'schema_version': 1,
+                'project_name': job.name,
+                'mode': job.mode,
+                'image_count': len(exported_rows),
+                'resolution': job.stats.get('crop_size'),
+                'base_model': settings.base_model_id,
+                'trigger': f"vlf_{job.name.lower().replace(' ', '_')[:24]}",
+                'caption_backend': job.stats.get('caption_backend'),
+                'caption_reviewed': True,
+                'source_job_id': job.id,
+            }
+            bundle.writestr('dataset_manifest.json', json.dumps(manifest, ensure_ascii=False, indent=2).encode('utf8'))
+            bundle.writestr('README.txt', (
+                '标准训练数据集\n\n'
+                'images/：连续编号的训练图片；同名 .txt 为常见 LoRA 训练器使用的 Caption。\n'
+                'metadata.csv：DiffSynth/Qwen-Image 使用，路径相对于本压缩包根目录。\n'
+                'metadata.jsonl：兼容 Hugging Face ImageFolder 的 file_name/text 格式。\n'
+                'dataset_manifest.json：数据集来源、模型、分辨率和打标后端。\n'
+            ).encode('utf8'))
+    except BaseException:
+        archive.unlink(missing_ok=True)
+        raise
+    return FileResponse(archive, filename=f'{job.name}_dataset.zip',
                         background=BackgroundTask(archive.unlink, missing_ok=True))
 
 

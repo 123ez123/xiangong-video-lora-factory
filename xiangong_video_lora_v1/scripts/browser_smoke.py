@@ -58,10 +58,10 @@ with sync_playwright() as p:
             page.get_by_role('button', name='确认描述并继续训练').click()
         assert caption_response.value.ok
         expect(page.locator('#percent')).to_have_text('100%', timeout=120000)
-        expect(page.get_by_role('link', name='下载数据集', exact=True)).to_be_visible()
+        expect(page.get_by_role('link', name='下载标准数据集', exact=True)).to_be_visible()
         page.screenshot(path=str(evidence/f'result-{width}.png'), full_page=True)
         with page.expect_download() as download:
-            page.get_by_role('link', name='下载数据集', exact=True).click()
+            page.get_by_role('link', name='下载标准数据集', exact=True).click()
         download.value.save_as(str(evidence/f'browser-{width}.zip'))
         # Terminal state must stop polling, including when first response is terminal.
         requests = []

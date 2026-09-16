@@ -118,9 +118,16 @@ async function poll(jobId){
         $("bundleBtn").href = `/api/jobs/${jobId}/download`;
         $("bundleBtn").classList.remove('hidden');
         $("resultTitle").textContent = j.status === 'completed' ? 'LoRA 已生成 · 待评测' : j.status === 'review_required' ? '人物数据集待审核' : '预处理已完成';
-        $("resultText").textContent = j.status === 'completed' ? '下载最新 checkpoint；尚未进行质量推荐。' : j.status === 'dryrun_done' ? 'dry-run 验证完成，未执行 GPU 训练。' : '角色识别尚未接入，未开始人物训练。';
-        $("downloadBtn").textContent = j.status === 'completed' ? '下载 LoRA' : '下载数据集';
-        $("downloadBtn").href = `/api/jobs/${jobId}/${j.status === 'completed' ? 'lora' : 'download'}`;
+        const templateData = j.stats?.caption_backend === 'template';
+        $("resultText").textContent = j.status === 'completed'
+          ? '下载最新 checkpoint；尚未进行质量推荐。'
+          : j.status === 'dryrun_done'
+            ? templateData
+              ? '测试流程已完成：未执行 GPU 训练，Caption 为模板占位，不可作为正式训练数据。'
+              : '数据集已完成：未执行 GPU 训练，可下载后交给兼容训练器。'
+            : '角色识别尚未接入，未开始人物训练。';
+        $("downloadBtn").textContent = j.status === 'completed' ? '下载 LoRA' : '下载标准数据集';
+        $("downloadBtn").href = `/api/jobs/${jobId}/${j.status === 'completed' ? 'lora' : 'dataset'}`;
       }
       return;
     }

@@ -66,6 +66,42 @@ def test_download_contains_dataset(tmp_path):
         assert 'subtitle_masks/scene_00000_0.subtitle-mask.png' in z.namelist()
 
 
+def test_standard_dataset_export_is_clean_and_sequential(tmp_path):
+    job = Job(
+        id='dataset', mode='style', name='demo', video_filename='input.mp4', status='dryrun_done',
+        stats={'crop_size': '1024x1024', 'caption_backend': 'deepseek'},
+    )
+    store.save(job)
+    root = store.job_dir(job.id)
+    (root / 'training').mkdir()
+    (root / 'training/frame_0002.jpg').write_bytes(b'image-two')
+    (root / 'training/frame_0005.jpg').write_bytes(b'image-five')
+    (root / 'crop_sources').mkdir()
+    (root / 'crop_sources/private.jpg').write_bytes(b'not-for-clean-export')
+    (root / 'metadata.csv').write_text(
+        'image,caption,prompt\n'
+        'training/frame_0002.jpg,"trigger, first caption","trigger, first caption"\n'
+        'training/frame_0005.jpg,"trigger, second caption","trigger, second caption"\n',
+        encoding='utf8',
+    )
+
+    with TestClient(app) as client:
+        response = client.get('/api/jobs/dataset/dataset')
+
+    assert response.status_code == 200
+    archive = tmp_path / 'dataset.zip'
+    archive.write_bytes(response.content)
+    with zipfile.ZipFile(archive) as bundle:
+        names = set(bundle.namelist())
+        assert {'images/0001.jpg', 'images/0001.txt', 'images/0002.jpg', 'images/0002.txt'} <= names
+        assert {'metadata.csv', 'metadata.jsonl', 'dataset_manifest.json', 'README.txt'} <= names
+        assert not any(name.startswith('crop_sources/') for name in names)
+        assert bundle.read('images/0001.txt').decode('utf8') == 'trigger, first caption'
+        metadata = bundle.read('metadata.csv').decode('utf-8-sig')
+        assert 'images/0001.jpg' in metadata
+        assert 'frame_0005.jpg' not in metadata
+
+
 def test_unfinished_download_is_rejected():
     store.save(Job(id='abc', mode='style', name='demo', video_filename='input.mp4'))
     (store.job_dir('abc') / 'final').mkdir()

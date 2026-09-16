@@ -80,7 +80,7 @@ python scripts/browser_smoke.py
 ```
 
 AUTO 当前走风格预处理；CHARACTER 始终停在审核候选集，旧 AUTO_APPROVE_CHARACTER 参数不会放行未经角色识别的人物训练。
-下载数据集包包含 training、metadata.csv、配置、选帧证据、裁切证据、Caption 证据和状态。生产 Caption 可设置为 DeepSeek V4.1‑Flash 视觉 API；没有 API Key 的本地开发默认使用模板。
+完成页的“下载标准数据集”会导出连续编号的 `images/*.jpg`、同名 Caption `.txt`、DiffSynth 使用的 `metadata.csv`、Hugging Face ImageFolder 使用的 `metadata.jsonl`、`dataset_manifest.json` 和说明文件。“更多 → 下载完整审计记录”另行包含裁切源图、配置、选帧/裁切/Caption 证据、日志和状态。生产 Caption 可设置为 DeepSeek V4.1‑Flash 视觉 API；没有 API Key 的本地开发默认使用模板，模板 Caption 仅用于流程测试，不可作为正式训练数据。
 
 启用 DeepSeek 视觉打标时，将 `.env.deepseek.example` 中的设置复制到 `.env`，填入 `DEEPSEEK_API_KEY`。图片以 Base64 内联方式直接发送至官方 API，不需要公开图片 URL；模型返回结果通过英文词数、元描述禁用词和 trigger 校验后才写入 `metadata.csv`。缓存记录可避免同一图片重复计费。Caption 生成后页面逐张显示图片、质量分和检查原因，允许修改；确认后才开始训练。质量分用于排序人工检查，不作为训练质量的最终结论。无人值守任务可设置 `CAPTION_REVIEW_REQUIRED=false`。
 
