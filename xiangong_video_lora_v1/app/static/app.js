@@ -11,6 +11,23 @@ let cropImage = null;
 let dragPoint = null;
 let captionSession = null;
 let captionJobId = null;
+let activeJobCreatedAt = null;
+
+const stageOrder = ['分析视频', '检查图片', '启动云 GPU', '等待 SSH', '上传训练数据', '云端训练 LoRA'];
+function updateStagePanel(job) {
+  activeJobCreatedAt = activeJobCreatedAt || job.created_at;
+  const current = job.stage || '';
+  const index = stageOrder.findIndex(stage => current.includes(stage));
+  const terminal = ['completed', 'dryrun_done'].includes(job.status);
+  document.querySelectorAll('.stage-item').forEach((item, i) => {
+    item.classList.toggle('done', terminal || (index >= 0 && i < index));
+    item.classList.toggle('active', !terminal && index >= 0 && i === index);
+    item.classList.toggle('failed', job.status === 'failed' && i === Math.max(index, 0));
+  });
+  const elapsed = activeJobCreatedAt ? Math.max(0, Math.round((Date.now() - Date.parse(activeJobCreatedAt)) / 1000)) : 0;
+  $("elapsedLabel").textContent = `已耗时 ${elapsed} 秒`;
+  $("liveDetail").textContent = job.message || '等待状态更新';
+}
 
 async function checkHealth() {
   try {
@@ -80,6 +97,7 @@ async function poll(jobId){
     const r = await fetch(`/api/jobs/${jobId}`);
     if (!r.ok) throw new Error(r.status === 404 ? '任务不存在' : '进度连接失败');
     const j = await r.json();
+    updateStagePanel(j);
     $("jobTitle").textContent = j.stage || '处理中';
     $("jobMessage").textContent = j.message || '';
     $("percent").textContent = `${j.progress || 0}%`;

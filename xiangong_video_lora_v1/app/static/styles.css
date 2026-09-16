@@ -64,6 +64,17 @@ h2 { font-size:34px; letter-spacing:-.035em; margin:8px 0 6px; }
 .progress-track { height:8px; background:var(--soft); border-radius:999px; overflow:hidden; margin-top:24px; }
 .progress-bar { width:0%; height:100%; background:var(--text); transition:width .35s ease; position:relative; overflow:hidden; }
 .progress-bar.running::after { content:""; position:absolute; inset:0; background:linear-gradient(90deg, transparent 0%, rgba(15,18,22,.34) 50%, transparent 100%); transform:translateX(-100%); animation:progress-scan 1.25s linear infinite; }
+.stage-panel { margin-top:16px; padding:14px 16px; border:1px solid var(--line); border-radius:14px; background:var(--panel); }
+.stage-item { display:inline-flex; align-items:center; gap:7px; margin:0 18px 8px 0; color:#667080; font-size:12px; }
+.stage-dot { width:8px; height:8px; border-radius:50%; background:#48505d; display:inline-block; }
+.stage-item.done { color:var(--ok); }
+.stage-item.done .stage-dot { background:var(--ok); }
+.stage-item.active { color:var(--text); font-weight:700; }
+.stage-item.active .stage-dot { background:#9fbaf2; box-shadow:0 0 0 4px rgba(159,186,242,.16); }
+.stage-item.failed { color:var(--danger); }
+.stage-item.failed .stage-dot { background:var(--danger); }
+.stage-live { display:flex; justify-content:space-between; gap:12px; border-top:1px solid var(--line); padding-top:10px; color:var(--muted); font-size:11px; }
+.stage-live span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @keyframes progress-scan { to { transform:translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .progress-bar.running::after { animation:none; } }
 .metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:18px; }
