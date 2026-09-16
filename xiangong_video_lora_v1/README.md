@@ -4,7 +4,7 @@
 
 ## 2026-09-11 实际开发状态
 
-已保留原架构完成本地 V1 验证及修复：41 项测试通过；doctor 的 dryrun 必需项通过；36 秒 FFmpeg 测试视频经真实 HTTP 上传，得到 12 镜头、36 候选、10 训练帧；桌面/手机浏览器验证上传、裁切审核、Caption 审核、进度、刷新恢复和结果下载通过。
+已保留原架构完成本地 V1 验证及修复：64 项测试通过；doctor 的 dryrun 必需项通过；36 秒 FFmpeg 测试视频经真实 HTTP 上传，得到 12 镜头、36 候选、10 训练帧；桌面/手机浏览器验证上传、裁切审核、Caption 审核、进度、刷新恢复和结果下载通过。
 
 详情：[阶段实测记录](docs/VALIDATION_2026-09-11.md)、[云端验证记录](docs/CLOUD_VALIDATION.md)、[字幕检测实测](docs/SUBTITLE_VALIDATION_2026-09-11.md)、[许可核查](docs/LICENSE_REVIEW.md)。原始日志、ZIP、截图在 `artifacts/`。
 
@@ -21,7 +21,7 @@
 - 裁切审核支持移除废图与撤销移除；只有确认审核后才从训练集剔除，并同步更新 metadata、裁切证据和训练帧数量。
 - 基础去重、模糊评分、字幕风险检测；可选 PaddleOCR 3.x 文字框适配器会生成字幕 mask 并保留检测证据。
 - 风格数据集自动整理与 metadata.csv 生成。
-- Caption 自动质量评分会检查景别、构图、光线、色彩、材质、动作和环境信息，并标记过短、内容缺项及批次内高度相似的描述，供审核页优先检查。
+- Caption 自动质量评分会检查景别、构图、光线、色彩、材质、动作和环境信息，并标记过短、内容缺项及批次内高度相似的描述，供审核页优先检查。审核页同时显示英文训练词和中文释义；可编辑中文后批量同步回英文，并在此阶段自定义最终 trigger token。
 - 视觉模型会把字幕、演职员表、标题卡、醒目标志和社交界面返回为文字重画面并从训练集隔离；偶发短答会自动重试三次。
 - 人物模式保留接口与审核状态；V1 不伪装“全自动角色识别已完成”。
 - Qwen-Image-2512 DiffSynth LoRA 命令生成器。
@@ -82,7 +82,7 @@ python scripts/browser_smoke.py
 AUTO 当前走风格预处理；CHARACTER 始终停在审核候选集，旧 AUTO_APPROVE_CHARACTER 参数不会放行未经角色识别的人物训练。
 完成页的“下载标准数据集”会导出连续编号的 `images/*.jpg`、同名 Caption `.txt`、DiffSynth 使用的 `metadata.csv`、Hugging Face ImageFolder 使用的 `metadata.jsonl`、`dataset_manifest.json` 和说明文件。“更多 → 下载完整审计记录”另行包含裁切源图、配置、选帧/裁切/Caption 证据、日志和状态。生产 Caption 可设置为 DeepSeek V4.1‑Flash 视觉 API；没有 API Key 的本地开发默认使用模板，模板 Caption 仅用于流程测试，不可作为正式训练数据。
 
-启用 DeepSeek 视觉打标时，将 `.env.deepseek.example` 中的设置复制到 `.env`，填入 `DEEPSEEK_API_KEY`。图片以 Base64 内联方式直接发送至官方 API，不需要公开图片 URL；模型返回结果通过英文词数、元描述禁用词和 trigger 校验后才写入 `metadata.csv`。缓存记录可避免同一图片重复计费。Caption 生成后页面逐张显示图片、质量分和检查原因，允许修改；确认后才开始训练。质量分用于排序人工检查，不作为训练质量的最终结论。无人值守任务可设置 `CAPTION_REVIEW_REQUIRED=false`。
+启用 DeepSeek 视觉打标时，将 `.env.deepseek.example` 中的设置复制到 `.env`，填入 `DEEPSEEK_API_KEY`。图片以 Base64 内联方式直接发送至官方 API，不需要公开图片 URL；模型返回结果通过英文词数、元描述禁用词和 trigger 校验后才写入 `metadata.csv`。缓存记录可避免同一图片重复计费。Caption 生成后页面逐张显示图片、质量分、检查原因、英文训练词和持久化的中文释义；中文修改需点击“同步中文修改到英文”，确认后才开始训练。触发词也在这一审核阶段填写，并统一写入最终 Caption。质量分用于排序人工检查，不作为训练质量的最终结论。无人值守任务可设置 `CAPTION_REVIEW_REQUIRED=false`。
 
 固定比例裁切发生在选帧之后、Caption 和训练之前。`CROP_WIDTH` / `CROP_HEIGHT` 控制最终训练图片尺寸；当前默认 1024×1024，与 `MAX_PIXELS=1048576` 对齐。算法只根据边缘细节和色彩重心建议构图，不做人脸或人物专用紧裁。审核界面参考 BIRME：先显示自动建议，允许逐张拖动、滚轮或滑杆缩放和恢复自动，确认后才继续训练。`CROP_REVIEW_REQUIRED=false` 可用于无人值守任务跳过人工确认。
 

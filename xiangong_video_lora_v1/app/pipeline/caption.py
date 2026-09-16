@@ -167,6 +167,82 @@ class DeepSeekCaptioner:
         self.client.close()
 
 
+def translate_caption_batch(items: list[dict], direction: str, mode: str, trigger: str,
+                            client: httpx.Client | None = None) -> list[dict]:
+    """Translate review text in one API call while preserving image identity."""
+    if direction not in {'en_to_zh', 'zh_to_en'}:
+        raise ValueError('翻译方向无效')
+    if not items:
+        return []
+    api_key = settings.deepseek_api_key.get_secret_value()
+    if not api_key:
+        raise RuntimeError('缺少 DEEPSEEK_API_KEY，不能生成双语 Caption')
+    owns_client = client is None
+    api = client or httpx.Client(
+        base_url=settings.deepseek_base_url.rstrip('/'),
+        headers={'Authorization': f'Bearer {api_key}'},
+        timeout=settings.caption_api_timeout_seconds,
+    )
+    indexed = [{'id': index, 'text': str(item['text'])} for index, item in enumerate(items)]
+    if direction == 'en_to_zh':
+        instruction = (
+            'Translate every English image-training caption into clear Simplified Chinese so a Chinese reviewer can '
+            'understand the visual content. Do not translate or repeat the trigger token. Preserve visual facts, shot '
+            'size, lighting, colours, actions and materials. Return only JSON in the exact form '
+            '{"translations":[{"id":0,"text":"中文"}]} with one item for every input id.'
+        )
+    else:
+        subject = 'character' if mode == 'character' else 'scene'
+        instruction = (
+            f'Rewrite every Simplified Chinese description as one natural English {subject} caption for image-model '
+            'training. Use 25 to 50 English words and preserve all visible facts. Include shot size, composition, '
+            'lighting, colours, action and materials when present. Do not add commentary or the trigger token. Return '
+            'only JSON in the exact form {"translations":[{"id":0,"text":"English caption"}]} with one item for every input id.'
+        )
+    payload = {
+        'model': settings.caption_deepseek_model_id,
+        'messages': [{'role': 'user', 'content': instruction + '\nINPUT:\n' + json.dumps(indexed, ensure_ascii=False)}],
+        'temperature': 0,
+        'max_tokens': settings.caption_max_new_tokens,
+    }
+    last_error = 'unknown error'
+    try:
+        for attempt in range(3):
+            try:
+                response = api.post('/chat/completions', json=payload)
+                response.raise_for_status()
+                content = response.json()['choices'][0]['message']['content']
+                if isinstance(content, list):
+                    content = ' '.join(part.get('text', '') for part in content if isinstance(part, dict))
+                if not isinstance(content, str):
+                    raise ValueError('翻译 API 返回格式无效')
+                start, end = content.find('{'), content.rfind('}')
+                if start < 0 or end <= start:
+                    raise ValueError('翻译 API 未返回 JSON')
+                decoded = json.loads(content[start:end + 1])
+                rows = decoded.get('translations')
+                if not isinstance(rows, list) or len(rows) != len(items):
+                    raise ValueError('翻译结果数量不一致')
+                by_id = {int(row['id']): str(row['text']).strip() for row in rows}
+                if set(by_id) != set(range(len(items))) or any(not text for text in by_id.values()):
+                    raise ValueError('翻译结果缺少条目')
+                result = []
+                for index, item in enumerate(items):
+                    text = by_id[index]
+                    if direction == 'zh_to_en':
+                        text = clean_caption(text, trigger)
+                    result.append({'image': item['image'], 'text': text})
+                return result
+            except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                last_error = f'{type(exc).__name__}: {exc}'
+                if attempt < 2:
+                    time.sleep(1 << attempt)
+        raise RuntimeError(f'DeepSeek 翻译连续失败 3 次：{last_error}')
+    finally:
+        if owns_client:
+            api.close()
+
+
 def create_captioner(backend: str | None = None) -> Captioner:
     selected = (backend or settings.caption_backend).lower()
     if selected == 'template':

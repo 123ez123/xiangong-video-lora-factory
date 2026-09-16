@@ -20,7 +20,7 @@ from starlette.background import BackgroundTask
 from app.config import settings
 from app.cloud.xiangong import XiangongClient
 from app.jobs import Job, store
-from app.pipeline.caption import apply_caption_review
+from app.pipeline.caption import apply_caption_review, translate_caption_batch
 from app.pipeline.crop import apply_crop_manifest
 from app.pipeline.orchestrator import continue_training, run_job, start_model_training
 from app.trainers.xiangong import XiangongCloudTrainer
@@ -125,11 +125,22 @@ def safe_name(raw: str) -> str:
     return cleaned[:48] or "project"
 
 
+def safe_trigger(raw: str, project_name: str) -> str:
+    value = raw.strip()
+    if not value:
+        fallback = re.sub(r'[^A-Za-z0-9_-]+', '_', project_name).strip('_').lower()[:24]
+        return f'vlf_{fallback or "style"}'
+    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{1,39}', value):
+        raise HTTPException(400, '触发词需以英文字母开头，只能包含字母、数字、下划线或短横线，长度 2–40')
+    return value
+
+
 @app.post("/api/jobs")
 async def create_job(
     video: UploadFile = File(...),
     mode: str = Form("auto"),
     project_name: str = Form("project"),
+    trigger_word: str = Form(""),
 ) -> dict:
     if mode not in {"auto", "style", "character"}:
         raise HTTPException(400, "mode 必须是 auto/style/character")
@@ -139,6 +150,7 @@ async def create_job(
 
     job_id = uuid.uuid4().hex[:12]
     name = safe_name(project_name)
+    trigger = safe_trigger(trigger_word, name)
     job_dir = store.job_dir(job_id)
     input_dir = job_dir / "input"
     input_dir.mkdir(parents=True, exist_ok=True)
@@ -162,7 +174,7 @@ async def create_job(
     finally:
         await video.close()
 
-    job = Job(id=job_id, mode=mode, name=name, video_filename=filename)
+    job = Job(id=job_id, mode=mode, name=name, video_filename=filename, trigger=trigger)
     store.save(job)
     task = asyncio.create_task(execute_job(job_id))
     tasks.add(task)
@@ -202,6 +214,18 @@ class CaptionFrame(BaseModel):
 
 class CaptionSubmission(BaseModel):
     images: list[CaptionFrame]
+    trigger: str = ""
+
+
+class TranslationFrame(BaseModel):
+    image: str
+    text: str = Field(min_length=1, max_length=1200)
+
+
+class CaptionTranslationSubmission(BaseModel):
+    direction: str
+    images: list[TranslationFrame] = Field(min_length=1, max_length=120)
+    trigger: str = ""
 
 
 @app.get('/api/jobs/{job_id}/crops')
@@ -297,7 +321,44 @@ def get_captions(job_id: str) -> dict:
     path = store.job_dir(job_id) / 'captions.json'
     if not path.is_file():
         raise HTTPException(404, 'Caption 记录不存在')
-    return json.loads(path.read_text(encoding='utf8'))
+    payload = json.loads(path.read_text(encoding='utf8'))
+    payload['trigger'] = job.trigger or safe_trigger('', job.name)
+    return payload
+
+
+@app.post('/api/jobs/{job_id}/captions/translate')
+def translate_captions(job_id: str, submission: CaptionTranslationSubmission) -> dict:
+    job = store.get(job_id)
+    if not job:
+        raise HTTPException(404, '任务不存在')
+    if job.status != 'caption_review':
+        raise HTTPException(409, '任务当前不在 Caption 审核阶段')
+    if submission.direction not in {'en_to_zh', 'zh_to_en'}:
+        raise HTTPException(400, '翻译方向无效')
+    evidence_path = store.job_dir(job_id) / 'captions.json'
+    evidence = json.loads(evidence_path.read_text(encoding='utf8'))
+    existing = {item['image']: item for item in evidence.get('images', [])}
+    requested = [item.model_dump() for item in submission.images]
+    names = [item['image'] for item in requested]
+    if len(set(names)) != len(names):
+        raise HTTPException(400, '翻译列表包含重复图片')
+    if not set(names).issubset(existing):
+        raise HTTPException(400, '翻译列表包含未知图片')
+    trigger = safe_trigger(submission.trigger, job.name)
+    try:
+        translated = translate_caption_batch(requested, submission.direction, job.mode, trigger)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(502, str(exc)) from exc
+    requested_by_image = {item['image']: item['text'] for item in requested}
+    for item in translated:
+        image = item['image']
+        if submission.direction == 'en_to_zh':
+            existing[image]['caption_zh'] = item['text']
+        else:
+            existing[image]['caption_zh'] = requested_by_image[image]
+            existing[image]['caption'] = item['text']
+    evidence_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding='utf8')
+    return {'images': translated}
 
 
 @app.post('/api/jobs/{job_id}/captions')
@@ -307,17 +368,22 @@ async def confirm_captions(job_id: str, submission: CaptionSubmission) -> dict:
         raise HTTPException(404, '任务不存在')
     if job.status != 'caption_review':
         raise HTTPException(409, '任务当前不在 Caption 审核阶段')
-    trigger = f"vlf_{job.name.lower().replace(' ', '_')[:24]}"
+    trigger = safe_trigger(submission.trigger, job.name)
     try:
+        old_trigger = job.trigger or safe_trigger('', job.name)
+        normalized_images = []
+        for item in submission.images:
+            caption = re.sub(rf'^\s*{re.escape(old_trigger)}\s*[,;:.\-]?\s*', '', item.caption, flags=re.IGNORECASE)
+            normalized_images.append({'image': item.image, 'caption': caption})
         apply_caption_review(
             store.job_dir(job_id) / 'metadata.csv',
             store.job_dir(job_id),
-            [item.model_dump() for item in submission.images],
+            normalized_images,
             trigger,
         )
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         raise HTTPException(400, str(exc)) from exc
-    store.update(job_id, status='queued_training', stage='等待训练', progress=74, message='Caption 已确认，等待训练')
+    store.update(job_id, trigger=trigger, status='queued_training', stage='等待训练', progress=74, message='Caption 已确认，等待训练')
     task = asyncio.create_task(execute_model_training(job_id))
     tasks.add(task)
     task.add_done_callback(tasks.discard)

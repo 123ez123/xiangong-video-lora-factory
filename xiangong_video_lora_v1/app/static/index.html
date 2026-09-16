@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Video LoRA Factory</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20260916-full-width-layout" />
+  <link rel="stylesheet" href="/static/styles.css?v=20260916-bilingual-captions" />
 </head>
 <body>
   <main class="shell">
@@ -45,8 +45,7 @@
           </div>
         </div>
 
-
-          <div class="advanced-body">V1 的 Rank、学习率、Epoch、GPU 与字幕策略由服务器配置统一控制，避免主页面堆参数。</div>
+          <div class="advanced-body">V1 的 Rank、学习率、Epoch、GPU 与字幕策略由服务器配置统一控制。</div>
         </details>
 
         <button id="submitBtn" class="primary" type="submit">开始训练</button>
@@ -128,8 +127,14 @@
           </div>
           <strong id="captionCounter">—</strong>
         </div>
-        <p class="crop-help">检查描述是否忠于画面。可以直接修改；确认后才会开始训练。</p>
+        <div class="caption-trigger">
+          <label for="captionTrigger">自定义触发词</label>
+          <input id="captionTrigger" placeholder="例如：starcard_style" pattern="[A-Za-z][A-Za-z0-9_-]{1,39}" />
+          <span>会写入每条英文训练词，建议使用独特的英文单词。</span>
+        </div>
+        <p class="crop-help">英文是实际训练词；中文用于理解和修改。</p>
         <div id="captionList" class="caption-list"></div>
+        <button id="captionTranslate" class="secondary translate-btn" type="button" disabled>同步中文修改到英文</button>
         <button id="captionConfirm" class="primary" type="button">确认描述并继续训练</button>
         <div id="captionError" class="error" role="alert"></div>
       </section>
@@ -152,6 +157,6 @@
       <button id="newJob" class="ghost hidden">新建任务</button>
     </section>
   </main>
-  <script src="/static/app.js?v=20260916-progress-audit"></script>
+  <script src="/static/app.js?v=20260916-bilingual-captions"></script>
 </body>
 </html>

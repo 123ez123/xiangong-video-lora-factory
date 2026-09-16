@@ -27,7 +27,7 @@ def run_job(job_id: str) -> None:
         return
     job_dir = store.job_dir(job_id)
     video = job_dir / "input" / job.video_filename
-    trigger = f"vlf_{job.name.lower().replace(' ', '_')[:24]}"
+    trigger = job.trigger or f"vlf_{job.name.lower().replace(' ', '_')[:24]}"
 
     try:
         started = time.monotonic()
@@ -128,7 +128,7 @@ def continue_training(job_id: str) -> None:
     if not job:
         return
     job_dir = store.job_dir(job_id)
-    trigger = f"vlf_{job.name.lower().replace(' ', '_')[:24]}"
+    trigger = job.trigger or f"vlf_{job.name.lower().replace(' ', '_')[:24]}"
     metadata_csv = job_dir / 'metadata.csv'
     try:
         store.update(job_id, status='running', error=None)
@@ -194,7 +194,7 @@ def start_model_training(job_id: str, trainer=None) -> None:
         return
     job_dir = store.job_dir(job_id)
     metadata_csv = job_dir / 'metadata.csv'
-    trigger = f"vlf_{job.name.lower().replace(' ', '_')[:24]}"
+    trigger = job.trigger or f"vlf_{job.name.lower().replace(' ', '_')[:24]}"
     started = time.monotonic()
     try:
         _set(job_id, "准备训练", 75, "生成 Qwen-Image-2512 LoRA 训练任务", status="running")

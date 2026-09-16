@@ -48,8 +48,10 @@ with sync_playwright() as p:
             page.get_by_role('button', name='确认裁切并继续训练').click()
         assert crop_response.value.ok
         expect(page.locator('#captionTitle')).to_be_visible(timeout=120000)
-        expect(page.get_by_label('第 1 张 Caption')).to_be_visible()
-        expect(page.get_by_label('第 1 张 Caption')).not_to_have_value('')
+        expect(page.get_by_label('自定义触发词')).to_be_visible()
+        expect(page.get_by_label('第 1 张英文训练词')).to_be_visible()
+        expect(page.get_by_label('第 1 张英文训练词')).not_to_have_value('')
+        expect(page.get_by_label('第 1 张中文释义')).not_to_have_value('', timeout=120000)
         expect(page.locator('.caption-score').first).to_be_visible()
         expect(page.locator('.caption-issues').first).to_be_visible()
         expect(page.locator('#captionCounter')).to_contain_text('需检查')

@@ -109,11 +109,19 @@ h2 { font-size:34px; letter-spacing:-.035em; margin:8px 0 6px; }
 .crop-thumb.active { border-color:var(--text); }
 .crop-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
 .caption-list { display:grid; gap:10px; max-height:620px; overflow:auto; padding-right:4px; }
+.caption-trigger { display:grid; grid-template-columns:140px minmax(220px, 420px) 1fr; align-items:center; gap:10px; margin:14px 0; padding:12px; border:1px solid var(--line); border-radius:12px; background:#11141a; }
+.caption-trigger label { font-size:12px; font-weight:750; }
+.caption-trigger input { width:100%; border:1px solid var(--line); border-radius:9px; padding:10px 12px; outline:none; background:#20252d; color:var(--text); }
+.caption-trigger input:focus { border-color:#9fbaf2; box-shadow:0 0 0 3px rgba(159,186,242,.15); }
+.caption-trigger span { color:var(--muted); font-size:11px; line-height:1.5; }
 .caption-item { display:grid; grid-template-columns:112px 1fr; gap:12px; padding:10px; border-radius:13px; background:#11141a; border:1px solid var(--line); }
 .caption-item img { width:112px; height:112px; object-fit:cover; border-radius:9px; }
+.caption-fields { display:grid; gap:9px; min-width:0; }
 .caption-item label { display:flex; flex-direction:column; gap:7px; min-width:0; color:var(--muted); font-size:11px; }
 .caption-item textarea { width:100%; min-height:88px; resize:vertical; border:1px solid var(--line); border-radius:9px; padding:10px; background:#20252d; color:var(--text); font:inherit; font-size:13px; line-height:1.5; }
+.caption-item textarea.caption-zh { min-height:72px; background:#191d24; }
 .caption-item textarea:focus { outline:2px solid #9fbaf2; outline-offset:1px; }
+.translate-btn { width:100%; margin-top:12px; }
 .caption-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:22px; }
 .caption-score { padding:3px 7px; border-radius:999px; background:#24382f; color:var(--ok); font-size:10px; font-weight:800; }
 .caption-score.flagged { background:#432c2c; color:var(--danger); }
@@ -144,6 +152,7 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
   .crop-review, .caption-review { padding:13px; }
   .caption-item { grid-template-columns:78px 1fr; gap:9px; }
   .caption-item img { width:78px; height:78px; }
+  .caption-trigger { grid-template-columns:1fr; }
   .caption-meta { align-items:flex-start; flex-direction:column; }
   .caption-issues { max-width:100%; }
   h2 { font-size:28px; }

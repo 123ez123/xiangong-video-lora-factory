@@ -17,6 +17,7 @@ class Job:
     mode: str
     name: str
     video_filename: str
+    trigger: str = ""
     status: str = "queued"
     stage: str = "等待处理"
     progress: int = 0

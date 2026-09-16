@@ -524,6 +524,7 @@ async function loadCaptionReview(jobId) {
   if (!r.ok) throw new Error(data.detail || '无法读取图片描述');
   captionSession = data;
   captionJobId = jobId;
+  $("captionTrigger").value = data.trigger || 'vlf_style';
   $("captionCounter").textContent = data.review_flagged ? `${data.images.length} 条 · ${data.review_flagged} 条需检查` : `${data.images.length} 条`;
   const list = $("captionList");
   list.replaceChildren();
@@ -534,7 +535,8 @@ async function loadCaptionReview(jobId) {
     const filename = item.image.split('/').at(-1);
     img.src = `/api/jobs/${jobId}/crop-image/training/${encodeURIComponent(filename)}`;
     img.alt = `第 ${index + 1} 张训练图片`;
-    const label = document.createElement('label');
+    const fields = document.createElement('div');
+    fields.className = 'caption-fields';
     const meta = document.createElement('span');
     meta.className = 'caption-meta';
     const score = document.createElement('span');
@@ -544,27 +546,107 @@ async function loadCaptionReview(jobId) {
     issues.className = 'caption-issues';
     issues.textContent = item.quality_issues?.join('；') || `第 ${index + 1} 张 Caption`;
     meta.append(score, issues);
+    const englishLabel = document.createElement('label');
+    englishLabel.className = 'caption-field';
+    const englishTitle = document.createElement('span');
+    englishTitle.textContent = '英文训练词';
     const textarea = document.createElement('textarea');
+    textarea.className = 'caption-en';
     textarea.value = item.caption;
     textarea.dataset.image = item.image;
-    textarea.setAttribute('aria-label', `第 ${index + 1} 张 Caption`);
-    label.append(meta, textarea);
-    card.append(img, label);
+    textarea.setAttribute('aria-label', `第 ${index + 1} 张英文训练词`);
+    englishLabel.append(englishTitle, textarea);
+
+    const chineseLabel = document.createElement('label');
+    chineseLabel.className = 'caption-field';
+    const chineseTitle = document.createElement('span');
+    chineseTitle.textContent = '中文释义（可修改）';
+    const chinese = document.createElement('textarea');
+    chinese.className = 'caption-zh';
+    chinese.value = item.caption_zh || '';
+    chinese.placeholder = '正在生成中文释义…';
+    chinese.dataset.image = item.image;
+    chinese.setAttribute('aria-label', `第 ${index + 1} 张中文释义`);
+    chinese.addEventListener('input', () => {
+      chinese.dataset.dirty = 'true';
+      $("captionTranslate").disabled = false;
+    });
+    chineseLabel.append(chineseTitle, chinese);
+    fields.append(meta, englishLabel, chineseLabel);
+    card.append(img, fields);
     list.appendChild(card);
   });
+  const missing = data.images.filter(item => !item.caption_zh).map(item => ({image:item.image, text:item.caption}));
+  if (missing.length) await translateReviewText('en_to_zh', missing);
 }
+
+async function translateReviewText(direction, images) {
+  const button = $("captionTranslate");
+  const previous = button.textContent;
+  const trigger = $("captionTrigger").value.trim();
+  if (!/^[A-Za-z][A-Za-z0-9_-]{1,39}$/.test(trigger)) {
+    $("captionError").textContent = '触发词需以英文字母开头，只能包含字母、数字、下划线或短横线，长度 2–40。';
+    return;
+  }
+  button.disabled = true;
+  button.textContent = direction === 'en_to_zh' ? '正在生成中文释义…' : '正在同步英文…';
+  $("captionError").textContent = '';
+  try {
+    const response = await fetchWithTimeout(`/api/jobs/${captionJobId}/captions/translate`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+        direction, images, trigger
+      })
+    }, 130000);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || '翻译失败');
+    data.images.forEach(item => {
+      const selector = direction === 'en_to_zh' ? '.caption-zh' : '.caption-en';
+      const field = [...$("captionList").querySelectorAll(selector)].find(el => el.dataset.image === item.image);
+      if (field) field.value = item.text;
+      if (direction === 'zh_to_en') {
+        const chinese = [...$("captionList").querySelectorAll('.caption-zh')].find(el => el.dataset.image === item.image);
+        if (chinese) delete chinese.dataset.dirty;
+      }
+    });
+  } catch (error) {
+    $("captionError").textContent = error.name === 'AbortError' ? '翻译超时，请稍后重试' : error.message;
+  } finally {
+    button.textContent = previous;
+    button.disabled = ![...$("captionList").querySelectorAll('.caption-zh')].some(el => el.dataset.dirty === 'true');
+  }
+}
+
+$("captionTranslate").addEventListener('click', async () => {
+  const changed = [...$("captionList").querySelectorAll('.caption-zh')]
+    .filter(el => el.dataset.dirty === 'true')
+    .map(el => ({image:el.dataset.image, text:el.value.trim()}))
+    .filter(item => item.text);
+  if (changed.length) await translateReviewText('zh_to_en', changed);
+});
 
 $("captionConfirm").addEventListener('click', async () => {
   $("captionError").textContent = '';
+  const trigger = $("captionTrigger").value.trim();
+  if (!/^[A-Za-z][A-Za-z0-9_-]{1,39}$/.test(trigger)) {
+    $("captionError").textContent = '触发词需以英文字母开头，只能包含字母、数字、下划线或短横线，长度 2–40。';
+    $("captionTrigger").focus();
+    return;
+  }
+  if ([...$("captionList").querySelectorAll('.caption-zh')].some(el => el.dataset.dirty === 'true')) {
+    $("captionError").textContent = '中文有修改，请先点击“同步中文修改到英文”。';
+    return;
+  }
   const button = $("captionConfirm");
   button.disabled = true;
   button.textContent = '正在保存…';
-  const images = [...$("captionList").querySelectorAll('textarea')].map(el => ({
+  const images = [...$("captionList").querySelectorAll('.caption-en')].map(el => ({
     image: el.dataset.image, caption: el.value.trim()
   }));
   try {
     const r = await fetch(`/api/jobs/${captionJobId}/captions`, {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({images})
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+        images, trigger
+      })
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || '保存 Caption 失败');
