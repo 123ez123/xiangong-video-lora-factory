@@ -114,6 +114,11 @@ async function poll(jobId){
         $("resultTitle").textContent = '任务失败';
         $("resultText").textContent = j.message;
         $("downloadBtn").classList.add('hidden');
+        // A cloud submission can fail after the POST has already returned.
+        // Clear the optimistic "正在提交…" state so a terminal failure never
+        // leaves a disabled-looking action behind.
+        $("cloudTrainBtn").disabled = false;
+        $("cloudTrainBtn").classList.add('hidden');
       } else {
         $("bundleBtn").href = `/api/jobs/${jobId}/download`;
         $("bundleBtn").classList.remove('hidden');
