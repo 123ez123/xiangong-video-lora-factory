@@ -10,5 +10,5 @@ def test_frontend_is_not_served_with_stale_javascript():
 
     assert page.headers['cache-control'] == 'no-store, max-age=0'
     assert script.headers['cache-control'] == 'no-store, max-age=0'
-    assert '/static/app.js?v=20260916-frame-delete' in page.text
+    assert '/static/app.js?v=20260916-frame-draft' in page.text
     assert 'cropDelete' in script.text

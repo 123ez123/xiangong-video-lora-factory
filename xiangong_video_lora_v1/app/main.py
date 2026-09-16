@@ -148,6 +148,10 @@ class CropSubmission(BaseModel):
     deleted: list[str] = Field(default_factory=list)
 
 
+class CropDraft(BaseModel):
+    deleted: list[str] = Field(default_factory=list)
+
+
 class CaptionFrame(BaseModel):
     image: str
     caption: str
@@ -165,7 +169,41 @@ def get_crops(job_id: str) -> dict:
     path = store.job_dir(job_id) / 'crops.json'
     if not path.is_file():
         raise HTTPException(404, '裁切记录不存在')
-    return json.loads(path.read_text(encoding='utf8'))
+    manifest = json.loads(path.read_text(encoding='utf8'))
+    draft_path = store.job_dir(job_id) / 'crop_draft.json'
+    if draft_path.is_file():
+        draft = json.loads(draft_path.read_text(encoding='utf8'))
+        manifest['deleted'] = draft.get('deleted', [])
+    else:
+        manifest['deleted'] = []
+    return manifest
+
+
+@app.post('/api/jobs/{job_id}/crops/draft')
+def save_crop_draft(job_id: str, draft: CropDraft) -> dict:
+    job = store.get(job_id)
+    if not job:
+        raise HTTPException(404, '任务不存在')
+    if job.status != 'crop_review':
+        raise HTTPException(409, '任务当前不在裁切审核阶段')
+    job_dir = store.job_dir(job_id)
+    manifest_path = job_dir / 'crops.json'
+    if not manifest_path.is_file():
+        raise HTTPException(404, '裁切记录不存在')
+    manifest = json.loads(manifest_path.read_text(encoding='utf8'))
+    existing = {item['output'] for item in manifest.get('images', [])}
+    deleted = draft.deleted
+    if len(deleted) != len(set(deleted)):
+        raise HTTPException(400, '移除列表包含重复图片')
+    if not set(deleted).issubset(existing):
+        raise HTTPException(400, '移除列表包含未知图片')
+    if len(existing) - len(deleted) < 1:
+        raise HTTPException(400, '训练集至少保留一张图片')
+    draft_path = job_dir / 'crop_draft.json'
+    temporary = draft_path.with_suffix('.json.tmp')
+    temporary.write_text(json.dumps({'deleted': deleted}, ensure_ascii=False, indent=2), encoding='utf8')
+    temporary.replace(draft_path)
+    return {'ok': True, 'deleted': deleted}
 
 
 @app.get('/api/jobs/{job_id}/crop-image/{kind}/{filename}')
@@ -193,6 +231,7 @@ async def confirm_crops(job_id: str, submission: CropSubmission) -> dict:
         )
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         raise HTTPException(400, str(exc)) from exc
+    (store.job_dir(job_id) / 'crop_draft.json').unlink(missing_ok=True)
     store.update(
         job_id,
         status='queued_training',

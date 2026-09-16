@@ -39,7 +39,10 @@ with sync_playwright() as p:
         expect(page.locator('#cropCounter')).to_contain_text('2 /')
         page.get_by_role('button', name='恢复自动').click()
         page.get_by_role('button', name='移除当前图').click()
-        assert page.locator('.crop-thumb').count() == original_crop_count - 1
+        expect(page.locator('.crop-thumb')).to_have_count(original_crop_count - 1)
+        expect(page.locator('#cropCounter')).to_contain_text('已移除 1')
+        page.reload()
+        expect(page.locator('.crop-thumb')).to_have_count(original_crop_count - 1)
         expect(page.locator('#cropCounter')).to_contain_text('已移除 1')
         with page.expect_response(lambda r: r.url.endswith('/crops') and r.request.method == 'POST') as crop_response:
             page.get_by_role('button', name='确认裁切并继续训练').click()

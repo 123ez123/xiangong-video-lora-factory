@@ -137,13 +137,27 @@ async function loadCropReview(jobId) {
   const data = await r.json();
   if (!r.ok) throw new Error(data.detail || '无法读取裁切图片');
   data.images.forEach(frame => frame.initial = {x:frame.x, y:frame.y, width:frame.width, height:frame.height});
-  data.deleted = [];
-  data.removed = [];
+  const allImages = data.images;
+  const deleted = Array.isArray(data.deleted) ? data.deleted : [];
+  const deletedSet = new Set(deleted);
+  data.removed = allImages.map((frame, index) => ({frame, index})).filter(({frame}) => deletedSet.has(frame.output));
+  data.images = allImages.filter(frame => !deletedSet.has(frame.output));
+  data.deleted = data.removed.map(({frame}) => frame.output);
   cropSession = data;
   cropJobId = jobId;
   cropIndex = 0;
   buildCropStrip();
   await showCrop(0);
+}
+
+async function saveCropDeletionDraft() {
+  const r = await fetch(`/api/jobs/${cropJobId}/crops/draft`, {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({deleted: cropSession.deleted}),
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.detail || '保存移除状态失败');
 }
 
 function cropUrl(frame, source=true) {
@@ -280,9 +294,20 @@ $("cropDelete").addEventListener('click', async () => {
   const [frame] = cropSession.images.splice(index, 1);
   cropSession.deleted.push(frame.output);
   cropSession.removed.push({frame, index});
-  cropIndex = Math.min(index, cropSession.images.length - 1);
-  buildCropStrip();
-  await showCrop(cropIndex);
+  $("cropDelete").disabled = true;
+  try {
+    await saveCropDeletionDraft();
+    cropIndex = Math.min(index, cropSession.images.length - 1);
+    buildCropStrip();
+    await showCrop(cropIndex);
+  } catch (err) {
+    cropSession.removed.pop();
+    cropSession.deleted.pop();
+    cropSession.images.splice(index, 0, frame);
+    $("cropError").textContent = err.message;
+  } finally {
+    $("cropDelete").disabled = false;
+  }
 });
 $("cropUndoDelete").addEventListener('click', async () => {
   $("cropError").textContent = '';
@@ -291,8 +316,18 @@ $("cropUndoDelete").addEventListener('click', async () => {
   const insertAt = Math.min(index, cropSession.images.length);
   cropSession.images.splice(insertAt, 0, frame);
   cropSession.deleted = cropSession.deleted.filter(output => output !== frame.output);
-  buildCropStrip();
-  await showCrop(insertAt);
+  $("cropUndoDelete").disabled = true;
+  try {
+    await saveCropDeletionDraft();
+    buildCropStrip();
+    await showCrop(insertAt);
+  } catch (err) {
+    cropSession.images.splice(insertAt, 1);
+    cropSession.deleted.push(frame.output);
+    cropSession.removed.push({frame, index});
+    $("cropError").textContent = err.message;
+    $("cropUndoDelete").disabled = false;
+  }
 });
 $("cropConfirm").addEventListener('click', async () => {
   $("cropError").textContent = '';
