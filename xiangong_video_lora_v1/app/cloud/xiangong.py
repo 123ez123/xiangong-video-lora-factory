@@ -40,15 +40,22 @@ class XiangongClient:
         return payload.get('data', payload)
 
     def _request(self, method: str, path: str, **kwargs) -> Any:
-        try:
-            response = self.client.request(method, path, **kwargs)
-            response.raise_for_status()
-            return self._unwrap(response.json())
-        except httpx.HTTPStatusError as exc:
-            detail = exc.response.text[:500]
-            raise XiangongAPIError(f"仙宫云 API HTTP {exc.response.status_code}: {detail}") from exc
-        except (httpx.HTTPError, ValueError) as exc:
-            raise XiangongAPIError(f"无法访问仙宫云 API: {exc}") from exc
+        # Status polling can briefly hit a dropped TLS connection while an
+        # instance is booting. Retry idempotent reads; never replay mutations.
+        attempts = 3 if method.upper() == 'GET' else 1
+        for attempt in range(attempts):
+            try:
+                response = self.client.request(method, path, **kwargs)
+                response.raise_for_status()
+                return self._unwrap(response.json())
+            except httpx.HTTPStatusError as exc:
+                detail = exc.response.text[:500]
+                raise XiangongAPIError(f"仙宫云 API HTTP {exc.response.status_code}: {detail}") from exc
+            except (httpx.HTTPError, ValueError) as exc:
+                if attempt + 1 < attempts:
+                    time.sleep(1.0 * (attempt + 1))
+                    continue
+                raise XiangongAPIError(f"无法访问仙宫云 API: {exc}") from exc
 
     def whoami(self) -> dict[str, Any]:
         return self._request('GET', '/open/whoami')
