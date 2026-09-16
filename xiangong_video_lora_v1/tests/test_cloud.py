@@ -60,6 +60,8 @@ def test_scp_uses_uppercase_port_flag(tmp_path, monkeypatch):
 
 
 class FakeClient:
+    fail_boot = False
+
     def __init__(self):
         self.calls = []
 
@@ -69,6 +71,8 @@ class FakeClient:
 
     def boot(self, instance_id):
         self.calls.append(('boot', instance_id))
+        if self.fail_boot:
+            raise XiangongAPIError('可用GPU不足，请稍后重新尝试')
 
     def wait_for_status(self, instance_id, accepted, _timeout, progress=None):
         status = 'running' if accepted == {'running'} else 'shutdown'
@@ -165,6 +169,21 @@ def test_cloud_trainer_releases_gpu_after_training_failure(cloud_settings):
     assert ('release', 'instance-123') in client.calls
     assert any(event['event'] == 'training_failed' for event in __import__('json').loads(
         (cloud_settings / 'job-123/cloud-lifecycle.json').read_text()))
+
+
+def test_cloud_trainer_does_not_report_release_or_99_when_boot_has_no_gpu(cloud_settings):
+    client = FakeClient()
+    client.fail_boot = True
+    progress = []
+    request = _request(cloud_settings)
+    request.progress = lambda stage, percent, message: progress.append((stage, percent, message))
+
+    with pytest.raises(XiangongAPIError, match='可用GPU不足'):
+        XiangongCloudTrainer(lambda: client, FakeExecutor, _fake_release).train(request)
+
+    assert ('release', 'instance-123') not in client.calls
+    assert progress[-1][0] == '启动云 GPU'
+    assert progress[-1][1] == 76
 
 
 def test_cloud_status_lists_missing_configuration(tmp_path, monkeypatch):

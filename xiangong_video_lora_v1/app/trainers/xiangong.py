@@ -70,9 +70,11 @@ class XiangongCloudTrainer(Trainer):
 
         client = self.client_factory()
         training_error: BaseException | None = None
+        gpu_may_be_allocated = False
         try:
             instance = client.get_instance(instance_id)
             event('instance_checked', status=instance.get('status'), price_per_hour=instance.get('price_per_hour'))
+            gpu_may_be_allocated = instance.get('status') == 'running'
             executor = self.executor_factory(
                 instance.get('ssh_domain', ''), int(instance.get('ssh_port') or 22),
                 instance.get('ssh_user') or 'root', key,
@@ -81,6 +83,7 @@ class XiangongCloudTrainer(Trainer):
                 if req.progress:
                     req.progress('启动云 GPU', 76, '正在启动仙宫云实例')
                 client.boot(instance_id)
+                gpu_may_be_allocated = True
                 event('boot_requested')
                 instance = client.wait_for_status(
                     instance_id, {'running'}, settings.cloud_ready_timeout_seconds,
@@ -185,9 +188,9 @@ class XiangongCloudTrainer(Trainer):
             event('training_failed', error=str(exc))
             raise
         finally:
-            if settings.cloud_auto_release_gpu:
+            if settings.cloud_auto_release_gpu and gpu_may_be_allocated:
                 try:
-                    if req.progress:
+                    if req.progress and training_error is None:
                         req.progress('释放云 GPU', 99, '正在关机并释放 GPU，停止计费')
                     client.shutdown_release_gpu(instance_id)
                     event('release_gpu_requested')
