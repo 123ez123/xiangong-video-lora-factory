@@ -18,6 +18,8 @@ class Job:
     name: str
     video_filename: str
     trigger: str = ""
+    source_type: str = "video"
+    image_filenames: list[str] = field(default_factory=list)
     status: str = "queued"
     stage: str = "等待处理"
     progress: int = 0

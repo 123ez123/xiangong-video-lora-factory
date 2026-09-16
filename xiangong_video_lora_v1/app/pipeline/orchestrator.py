@@ -11,6 +11,7 @@ from app.jobs import store
 from app.pipeline.dataset import build_dataset
 from app.pipeline.caption import caption_dataset
 from app.pipeline.video import best_frame_for_scene, detect_scenes
+from app.pipeline.quality import analyze
 from app.pipeline.subtitles import create_text_detector
 from app.pipeline.subtitle_repair import create_subtitle_repairer
 from app.trainers.base import TrainRequest
@@ -28,6 +29,10 @@ def run_job(job_id: str) -> None:
     job_dir = store.job_dir(job_id)
     video = job_dir / "input" / job.video_filename
     trigger = job.trigger or f"vlf_{job.name.lower().replace(' ', '_')[:24]}"
+
+    if job.source_type == 'images':
+        run_image_job(job_id)
+        return
 
     try:
         started = time.monotonic()
@@ -117,6 +122,67 @@ def run_job(job_id: str) -> None:
             job_id,
             status="failed",
             stage="失败",
+            message=str(exc),
+            error=traceback.format_exc(),
+            stats={'failed_stage': failed_stage},
+        )
+
+
+def run_image_job(job_id: str) -> None:
+    job = store.get(job_id)
+    if not job:
+        return
+    job_dir = store.job_dir(job_id)
+    trigger = job.trigger or f"vlf_{job.name.lower().replace(' ', '_')[:24]}"
+    try:
+        (job_dir / 'config.json').write_text(settings.model_dump_json(indent=2), encoding='utf8')
+        store.update(job_id, status='running')
+        total = len(job.image_filenames)
+        if not total:
+            raise ValueError('没有收到可处理的图片')
+        qualities = []
+        for index, filename in enumerate(job.image_filenames, 1):
+            _set(job_id, '整理训练集', 20 + int(35 * index / total), f'正在读取图片 {index}/{total}')
+            qualities.append(analyze(job_dir / 'input' / filename))
+
+        _set(job_id, '整理训练集', 58, f'正在生成 {settings.crop_width}×{settings.crop_height} 裁切建议')
+        ds = build_dataset(qualities, job_dir, job.mode, trigger, preserve_all=True)
+        (job_dir / 'selection.json').write_text(json.dumps({
+            'method': 'uploaded-images',
+            'uploaded': total,
+            'training_sources': [q.path.name for q in ds.kept],
+        }, ensure_ascii=False, indent=2), encoding='utf8')
+        store.update(
+            job_id,
+            stats={
+                'source_type': 'images',
+                'uploaded_images': total,
+                'selected_frames': len(ds.kept),
+                'rejected_blur': 0,
+                'rejected_duplicate': 0,
+                'rejected_subtitle': 0,
+                'subtitle_flagged': 0,
+                'crop_size': f'{settings.crop_width}x{settings.crop_height}',
+            },
+            outputs={'metadata_csv': str(ds.metadata_csv)},
+        )
+        if settings.crop_review_required:
+            store.update(
+                job_id,
+                status='crop_review',
+                stage='检查训练图片',
+                progress=65,
+                message=f'已导入 {len(ds.kept)} 张图片，请检查固定比例裁切',
+            )
+            return
+        continue_training(job_id)
+    except Exception as exc:
+        (job_dir / 'failure.log').write_text(traceback.format_exc(), encoding='utf8')
+        failed_stage = (store.get(job_id).stage if store.get(job_id) else '导入图片')
+        store.update(
+            job_id,
+            status='failed',
+            stage='失败',
             message=str(exc),
             error=traceback.format_exc(),
             stats={'failed_stage': failed_stage},

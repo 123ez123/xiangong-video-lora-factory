@@ -137,16 +137,29 @@ def safe_trigger(raw: str, project_name: str) -> str:
 
 @app.post("/api/jobs")
 async def create_job(
-    video: UploadFile = File(...),
+    video: UploadFile | None = File(None),
+    images: list[UploadFile] | None = File(None),
     mode: str = Form("auto"),
     project_name: str = Form("project"),
     trigger_word: str = Form(""),
 ) -> dict:
     if mode not in {"auto", "style", "character"}:
         raise HTTPException(400, "mode 必须是 auto/style/character")
-    suffix = Path(video.filename or "input.mp4").suffix.lower()
-    if suffix not in {".mp4", ".mov", ".mkv", ".avi", ".webm"}:
-        raise HTTPException(400, "暂只支持 MP4/MOV/MKV/AVI/WEBM")
+    image_uploads = images or []
+    if bool(video) == bool(image_uploads):
+        raise HTTPException(400, "请选择一个视频，或选择一组图片")
+    source_type = 'video' if video else 'images'
+    uploads = [video] if video else image_uploads
+    video_suffixes = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
+    image_suffixes = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+    suffixes = [Path(item.filename or '').suffix.lower() for item in uploads]
+    allowed = video_suffixes if source_type == 'video' else image_suffixes
+    if any(suffix not in allowed for suffix in suffixes):
+        label = "MP4/MOV/MKV/AVI/WEBM" if source_type == 'video' else "JPG/JPEG/PNG/WEBP/BMP"
+        raise HTTPException(400, f"暂只支持 {label}")
+    image_limit = settings.max_style_frames if mode in {'auto', 'style'} else settings.max_character_frames
+    if source_type == 'images' and len(uploads) > image_limit:
+        raise HTTPException(400, f"当前模式最多上传 {image_limit} 张图片")
 
     job_id = uuid.uuid4().hex[:12]
     name = safe_name(project_name)
@@ -154,27 +167,51 @@ async def create_job(
     job_dir = store.job_dir(job_id)
     input_dir = job_dir / "input"
     input_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"input{suffix}"
-    target = input_dir / filename
-
+    filename = f"input{suffixes[0]}" if source_type == 'video' else ""
+    image_filenames = [f"image_{index:04d}{suffix}" for index, suffix in enumerate(suffixes, 1)]
+    stored_names = [filename] if source_type == 'video' else image_filenames
     max_bytes = settings.max_upload_mb * 1024 * 1024
     written = 0
+    saved: list[Path] = []
     try:
-        with target.open("wb") as f:
-            while chunk := await video.read(1024 * 1024):
-                written += len(chunk)
-                if written > max_bytes:
-                    raise HTTPException(413, f"视频超过 {settings.max_upload_mb} MB")
-                f.write(chunk)
-        if not written:
-            raise HTTPException(400, "视频文件为空")
+        for upload, stored_name in zip(uploads, stored_names):
+            target = input_dir / stored_name
+            file_written = 0
+            saved.append(target)
+            with target.open("wb") as handle:
+                while chunk := await upload.read(1024 * 1024):
+                    written += len(chunk)
+                    file_written += len(chunk)
+                    if written > max_bytes:
+                        raise HTTPException(413, f"上传素材总大小超过 {settings.max_upload_mb} MB")
+                    handle.write(chunk)
+            if not file_written:
+                raise HTTPException(400, f"文件为空：{upload.filename or stored_name}")
+        if source_type == 'images':
+            (job_dir / 'input_manifest.json').write_text(json.dumps({
+                'source_type': 'images',
+                'images': [
+                    {'original_name': upload.filename, 'stored_name': stored_name}
+                    for upload, stored_name in zip(uploads, stored_names)
+                ],
+            }, ensure_ascii=False, indent=2), encoding='utf8')
     except BaseException:
-        target.unlink(missing_ok=True)
+        for target in saved:
+            target.unlink(missing_ok=True)
         raise
     finally:
-        await video.close()
+        for upload in uploads:
+            await upload.close()
 
-    job = Job(id=job_id, mode=mode, name=name, video_filename=filename, trigger=trigger)
+    job = Job(
+        id=job_id,
+        mode=mode,
+        name=name,
+        video_filename=filename,
+        trigger=trigger,
+        source_type=source_type,
+        image_filenames=image_filenames if source_type == 'images' else [],
+    )
     store.save(job)
     task = asyncio.create_task(execute_job(job_id))
     tasks.add(task)

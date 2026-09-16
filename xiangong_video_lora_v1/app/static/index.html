@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Video LoRA Factory</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20260916-bilingual-captions" />
+  <link rel="stylesheet" href="/static/styles.css?v=20260916-image-upload" />
 </head>
 <body>
   <main class="shell">
@@ -14,16 +14,16 @@
     </header>
 
     <section id="createView" class="hero">
-      <div class="eyebrow">Qwen-Image · Video → LoRA</div>
-      <h1>把视频变成可复用的 LoRA</h1>
-      <p class="sub">上传视频，提取训练画面。</p>
+      <div class="eyebrow">Qwen-Image · Video / Images → LoRA</div>
+      <h1>把视频或图片变成可复用的 LoRA</h1>
+      <p class="sub">上传视频自动选帧；上传一组图片则直接进入裁切和打标。</p>
 
       <form id="jobForm" class="card">
         <label id="dropzone" class="dropzone">
-          <input id="video" name="video" type="file" accept="video/*" required class="visually-hidden" aria-label="选择视频文件" />
+          <input id="media" type="file" accept="video/*,image/jpeg,image/png,image/webp,image/bmp" multiple required class="visually-hidden" aria-label="选择一个视频或多张图片" />
           <div class="drop-icon">＋</div>
-          <div id="dropTitle" class="drop-title">拖入一个视频</div>
-          <div id="dropMeta" class="drop-meta">MP4 / MOV / MKV · 点击也可以选择</div>
+          <div id="dropTitle" class="drop-title">拖入一个视频或一组图片</div>
+          <div id="dropMeta" class="drop-meta">视频：MP4 / MOV / MKV　图片：JPG / PNG / WEBP · 可多选</div>
         </label>
 
         <div class="mode-wrap">
@@ -48,7 +48,7 @@
           <div class="advanced-body">V1 的 Rank、学习率、Epoch、GPU 与字幕策略由服务器配置统一控制。</div>
         </details>
 
-        <button id="submitBtn" class="primary" type="submit">开始训练</button>
+        <button id="submitBtn" class="primary" type="submit">开始处理</button>
         <div id="uploadFeedback" class="upload-feedback hidden" role="status" aria-live="polite">
           <div><span id="uploadLabel">正在上传到本机</span><strong id="uploadPercent">0%</strong></div>
           <div class="upload-track"><div id="uploadBar" class="upload-bar"></div></div>
@@ -71,8 +71,8 @@
       <div id="progressTrack" class="progress-track" role="progressbar" aria-label="任务总进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progressBar" class="progress-bar"></div></div>
 
       <section class="stage-panel" aria-label="任务阶段">
-        <div class="stage-item" data-stage="分析视频"><span class="stage-dot"></span><span>分析视频</span></div>
-        <div class="stage-item" data-stage="抽取候选帧"><span class="stage-dot"></span><span>提取与筛选画面</span></div>
+        <div class="stage-item" data-stage="分析视频"><span class="stage-dot"></span><span id="sourceStageLabel">分析视频</span></div>
+        <div class="stage-item" data-stage="抽取候选帧"><span class="stage-dot"></span><span id="selectionStageLabel">提取与筛选画面</span></div>
         <div class="stage-item" data-stage="检查训练图片"><span class="stage-dot"></span><span>审核裁切</span></div>
         <div class="stage-item" data-stage="生成图片描述"><span class="stage-dot"></span><span>视觉打标</span></div>
         <div class="stage-item" data-stage="检查图片描述"><span class="stage-dot"></span><span>审核描述</span></div>
@@ -89,8 +89,8 @@
       </section>
 
       <div class="metrics">
-        <div class="metric"><span>镜头</span><strong id="sceneCount">—</strong></div>
-        <div class="metric"><span>训练帧</span><strong id="frameCount">—</strong></div>
+        <div class="metric"><span id="sceneLabel">镜头</span><strong id="sceneCount">—</strong></div>
+        <div class="metric"><span id="frameLabel">训练帧</span><strong id="frameCount">—</strong></div>
         <div class="metric"><span>字幕风险</span><strong id="subtitleCount">—</strong></div>
       </div>
 
@@ -157,6 +157,6 @@
       <button id="newJob" class="ghost hidden">新建任务</button>
     </section>
   </main>
-  <script src="/static/app.js?v=20260916-bilingual-captions"></script>
+  <script src="/static/app.js?v=20260916-image-upload"></script>
 </body>
 </html>

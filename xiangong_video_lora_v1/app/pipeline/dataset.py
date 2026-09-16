@@ -38,6 +38,7 @@ def build_dataset(
     job_dir: Path,
     mode: str,
     trigger: str,
+    preserve_all: bool = False,
 ) -> DatasetResult:
     limit = settings.max_style_frames if mode in {"style", "auto"} else settings.max_character_frames
     training = job_dir / "training"
@@ -46,7 +47,7 @@ def build_dataset(
     crop_sources.mkdir(parents=True, exist_ok=True)
 
     # 未修复的字幕会直接污染 LoRA；宁可减少训练帧，也不把高风险帧放入数据集。
-    ordered = sorted(qualities, key=lambda q: q.composite_score, reverse=True)
+    ordered = qualities if preserve_all else sorted(qualities, key=lambda q: q.composite_score, reverse=True)
     kept: list[FrameQuality] = []
     hashes: list[int] = []
     rejected_blur = 0
@@ -55,18 +56,18 @@ def build_dataset(
     subtitle_flagged = 0
 
     for q in ordered:
-        if q.subtitle_repair_status in {'required', 'failed'}:
+        if not preserve_all and q.subtitle_repair_status in {'required', 'failed'}:
             rejected_subtitle += 1
             continue
-        if q.blur_score < settings.blur_threshold:
+        if not preserve_all and q.blur_score < settings.blur_threshold:
             rejected_blur += 1
             continue
-        if (q.subtitle_risk >= settings.subtitle_risk_threshold
+        if (not preserve_all and q.subtitle_risk >= settings.subtitle_risk_threshold
                 and q.subtitle_repair_status != 'passed'):
             rejected_subtitle += 1
             subtitle_flagged += 1
             continue
-        if any(hamming(q.perceptual_hash, old) <= 5 for old in hashes):
+        if not preserve_all and any(hamming(q.perceptual_hash, old) <= 5 for old in hashes):
             rejected_duplicate += 1
             continue
         kept.append(q)

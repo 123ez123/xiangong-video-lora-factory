@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const form = $("jobForm");
-const video = $("video");
+const media = $("media");
 const dropzone = $("dropzone");
 const submitBtn = $("submitBtn");
 let timer = null;
@@ -126,17 +126,22 @@ checkHealth();
 ["dragleave", "drop"].forEach(evt => dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.remove('drag'); }));
 dropzone.addEventListener('drop', e => {
   if (e.dataTransfer.files.length) {
-    video.files = e.dataTransfer.files;
-    reflectFile();
+    media.files = e.dataTransfer.files;
+    reflectFiles();
   }
 });
-video.addEventListener('change', reflectFile);
-function reflectFile(){
-  const f = video.files[0];
-  if(!f) return;
-  $("dropTitle").textContent = f.name;
-  $("dropMeta").textContent = `${(f.size/1024/1024).toFixed(1)} MB · 点击可更换`;
-  const raw = f.name.replace(/\.[^.]+$/, '').replace(/[^\w\u4e00-\u9fff-]+/g, '_');
+media.addEventListener('change', reflectFiles);
+function isImageFile(file) { return file.type.startsWith('image/') || /\.(jpe?g|png|webp|bmp)$/i.test(file.name); }
+function isVideoFile(file) { return file.type.startsWith('video/') || /\.(mp4|mov|mkv|avi|webm)$/i.test(file.name); }
+function reflectFiles(){
+  const files = [...media.files];
+  if(!files.length) return;
+  const images = files.every(isImageFile);
+  const oneVideo = files.length === 1 && isVideoFile(files[0]);
+  const totalMb = files.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024;
+  $("dropTitle").textContent = images ? `已选择 ${files.length} 张图片` : oneVideo ? files[0].name : '素材类型不一致';
+  $("dropMeta").textContent = `${totalMb.toFixed(1)} MB · ${images ? '将直接进入裁切和打标' : oneVideo ? '将自动分析镜头并选帧' : '请选择一个视频，或只选择图片'} · 点击可更换`;
+  const raw = files[0].name.replace(/\.[^.]+$/, '').replace(/[^\w\u4e00-\u9fff-]+/g, '_');
   if ($("projectName").value === 'project') $("projectName").value = raw.slice(0, 40) || 'project';
 }
 
@@ -153,14 +158,19 @@ document.querySelectorAll('input[name="mode"]').forEach(el => el.addEventListene
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   $("formError").textContent = '';
-  if (!video.files[0]) { $("formError").textContent = '请先选择视频。'; return; }
+  const files = [...media.files];
+  if (!files.length) { $("formError").textContent = '请先选择一个视频或一组图片。'; return; }
+  const images = files.every(isImageFile);
+  const oneVideo = files.length === 1 && isVideoFile(files[0]);
+  if (!images && !oneVideo) { $("formError").textContent = '不能混合上传图片和视频；视频一次只能选择一个。'; return; }
   submitBtn.disabled = true;
   submitBtn.textContent = '正在上传 0%';
   $("uploadFeedback").classList.remove('hidden');
   $("uploadBar").style.width = '0%';
   $("uploadPercent").textContent = '0%';
   const fd = new FormData(form);
-  fd.set('video', video.files[0]);
+  if (oneVideo) fd.set('video', files[0]);
+  else files.forEach(file => fd.append('images', file));
   const uploadStarted = Date.now();
   const uploadClock = setInterval(() => {
     $("uploadDetail").textContent = `已用时 ${formatDuration((Date.now() - uploadStarted) / 1000)} · 正在上传到本机，请保持页面打开`;
@@ -193,7 +203,7 @@ form.addEventListener('submit', async (e) => {
   } catch(err){
     $("formError").textContent = err.message;
     submitBtn.disabled = false;
-    submitBtn.textContent = '开始训练';
+    submitBtn.textContent = '开始处理';
     $("uploadFeedback").classList.add('hidden');
   } finally {
     clearInterval(uploadClock);
@@ -213,7 +223,12 @@ async function poll(jobId){
     $("percent").textContent = `${j.progress || 0}%`;
     $("progressBar").style.width = `${j.progress || 0}%`;
     $("progressTrack").setAttribute('aria-valuenow', String(j.progress || 0));
-    $("sceneCount").textContent = j.stats?.scenes ?? '—';
+    const imageSource = j.source_type === 'images';
+    $("sourceStageLabel").textContent = imageSource ? '导入图片' : '分析视频';
+    $("selectionStageLabel").textContent = imageSource ? '整理训练图片' : '提取与筛选画面';
+    $("sceneLabel").textContent = imageSource ? '上传图片' : '镜头';
+    $("frameLabel").textContent = imageSource ? '训练图片' : '训练帧';
+    $("sceneCount").textContent = imageSource ? (j.stats?.uploaded_images ?? j.image_filenames?.length ?? '—') : (j.stats?.scenes ?? '—');
     $("frameCount").textContent = j.stats?.selected_frames ?? '—';
     $("subtitleCount").textContent = j.stats?.subtitle_flagged ?? '—';
     $("jobDetails").textContent = JSON.stringify({stats:j.stats, outputs:j.outputs, error:j.error}, null, 2);
