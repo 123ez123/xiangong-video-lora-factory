@@ -75,6 +75,7 @@ h2 { font-size:34px; letter-spacing:-.035em; margin:8px 0 6px; }
 .stage-item.failed .stage-dot { background:var(--danger); }
 .stage-live { display:flex; justify-content:space-between; gap:12px; border-top:1px solid var(--line); padding-top:10px; color:var(--muted); font-size:11px; }
 .stage-live span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cloud-live { margin-top:8px; padding:9px 10px; border-radius:9px; background:#11141a; color:#c4cbd6; font-size:11px; font-variant-numeric:tabular-nums; }
 @keyframes progress-scan { to { transform:translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .progress-bar.running::after { animation:none; } }
 .metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:18px; }

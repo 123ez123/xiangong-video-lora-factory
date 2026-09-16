@@ -12,6 +12,28 @@ let dragPoint = null;
 let captionSession = null;
 let captionJobId = null;
 let activeJobCreatedAt = null;
+let lastCloudStatusAt = 0;
+let cloudStatusLoading = false;
+
+async function updateCloudStatus(force = false) {
+  const now = Date.now();
+  if (cloudStatusLoading || (!force && now - lastCloudStatusAt < 10000)) return;
+  cloudStatusLoading = true;
+  lastCloudStatusAt = now;
+  try {
+    const response = await fetch('/api/cloud/status');
+    const cloud = await response.json();
+    if (!response.ok || cloud.reachable === false) throw new Error(cloud.error || '暂时无法连接');
+    const balance = Number.isFinite(Number(cloud.balance)) ? `余额 ¥${Number(cloud.balance).toFixed(2)}` : '余额未知';
+    const price = Number.isFinite(Number(cloud.price_per_hour)) ? `¥${Number(cloud.price_per_hour).toFixed(2)}/小时` : '单价未知';
+    const status = cloud.instance_status || '状态未知';
+    $("cloudLive").textContent = `仙宫云：${balance} · ${price} · 实例 ${status}`;
+  } catch (error) {
+    $("cloudLive").textContent = `仙宫云：${error.message}`;
+  } finally {
+    cloudStatusLoading = false;
+  }
+}
 
 const stageOrder = ['分析视频', '检查图片', '启动云 GPU', '等待 SSH', '上传训练数据', '云端训练 LoRA'];
 function updateStagePanel(job) {
@@ -98,6 +120,7 @@ async function poll(jobId){
     if (!r.ok) throw new Error(r.status === 404 ? '任务不存在' : '进度连接失败');
     const j = await r.json();
     updateStagePanel(j);
+    updateCloudStatus();
     $("jobTitle").textContent = j.stage || '处理中';
     $("jobMessage").textContent = j.message || '';
     $("percent").textContent = `${j.progress || 0}%`;

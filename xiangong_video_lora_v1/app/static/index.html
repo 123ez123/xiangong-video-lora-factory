@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Video LoRA Factory</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20260916-progress-stages" />
+  <link rel="stylesheet" href="/static/styles.css?v=20260916-cloud-balance" />
 </head>
 <body>
   <main class="shell">
@@ -74,6 +74,7 @@
         <div class="stage-item" data-stage="上传训练数据"><span class="stage-dot"></span><span>上传训练数据</span></div>
         <div class="stage-item" data-stage="云端训练 LoRA"><span class="stage-dot"></span><span>云端训练 LoRA</span></div>
         <div class="stage-live"><span id="elapsedLabel">已耗时 0 秒</span><span id="liveDetail">等待状态更新</span></div>
+        <div id="cloudLive" class="cloud-live">仙宫云：正在读取余额与实例状态…</div>
       </section>
 
       <div class="metrics">
@@ -139,6 +140,6 @@
       <button id="newJob" class="ghost hidden">新建任务</button>
     </section>
   </main>
-  <script src="/static/app.js?v=20260916-progress-stages"></script>
+  <script src="/static/app.js?v=20260916-cloud-balance"></script>
 </body>
 </html>
