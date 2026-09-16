@@ -17,14 +17,14 @@ button, input { font: inherit; }
 input { color:var(--text); }
 a { color:#afc6f5; }
 button:focus-visible, a:focus-visible, summary:focus-visible { outline:3px solid #9fbaf2; outline-offset:4px; }
-.shell { width: min(920px, calc(100% - 32px)); margin: 0 auto; padding: 20px 0 72px; }
+.shell { width: min(1280px, calc(100% - 48px)); margin: 0 auto; padding: 20px 0 72px; }
 .topbar { display:flex; align-items:center; justify-content:space-between; min-height:48px; }
 .brand { font-size:14px; font-weight:700; letter-spacing:-.01em; display:flex; align-items:center; gap:8px; }
 .brand-dot { width:9px; height:9px; border-radius:50%; background:var(--text); display:inline-block; }
 .health { font-size:12px; color:var(--muted); }
-.hero { padding-top: 76px; max-width: 720px; margin: 0 auto; }
+.hero { padding-top: 76px; max-width: 960px; margin: 0 auto; }
 .eyebrow { font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
-h1 { font-size: clamp(36px, 7vw, 58px); line-height:1.02; letter-spacing:-.055em; margin:12px 0 16px; max-width:680px; }
+h1 { font-size: clamp(36px, 6vw, 64px); line-height:1.02; letter-spacing:-.055em; margin:12px 0 16px; max-width:900px; }
 h2 { font-size:34px; letter-spacing:-.035em; margin:8px 0 6px; }
 .sub { font-size:17px; line-height:1.7; color:var(--muted); margin:0 0 28px; max-width:640px; }
 .sub.compact { font-size:14px; margin:0; }
@@ -63,7 +63,7 @@ h2 { font-size:34px; letter-spacing:-.035em; margin:8px 0 6px; }
 .danger:focus-visible { outline:3px solid #ff9a94; outline-offset:3px; }
 .ghost:disabled, .danger:disabled { opacity:.4; cursor:not-allowed; }
 .error { color:var(--danger); font-size:12px; margin-top:9px; min-height:16px; }
-.progress-view { max-width:760px; margin:0 auto; padding-top:110px; }
+.progress-view { max-width:1120px; margin:0 auto; padding-top:88px; }
 .progress-head { display:flex; justify-content:space-between; align-items:flex-end; gap:20px; }
 .percent { font-size:42px; line-height:1; letter-spacing:-.05em; font-weight:800; }
 .progress-track { height:8px; background:var(--soft); border-radius:999px; overflow:hidden; margin-top:24px; }
@@ -122,6 +122,7 @@ h2 { font-size:34px; letter-spacing:-.035em; margin:8px 0 6px; }
 .result-text { margin-top:4px; font-size:12px; line-height:1.6; color:var(--muted); }
 .hidden { display:none !important; }
 @media (max-width:640px){
+  .shell { width:min(100% - 24px, 1280px); }
   .hero { padding-top:42px; }
   .card { border-radius:18px; padding:14px; }
   .progress-view { padding-top:60px; }
