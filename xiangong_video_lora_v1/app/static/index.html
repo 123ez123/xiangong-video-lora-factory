@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Video LoRA Factory</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20260916-cloud-balance" />
+  <link rel="stylesheet" href="/static/styles.css?v=20260916-progress-audit" />
 </head>
 <body>
   <main class="shell">
@@ -20,7 +20,7 @@
 
       <form id="jobForm" class="card">
         <label id="dropzone" class="dropzone">
-          <input id="video" name="video" type="file" accept="video/*" required class="visually-hidden" />
+          <input id="video" name="video" type="file" accept="video/*" required class="visually-hidden" aria-label="选择视频文件" />
           <div class="drop-icon">＋</div>
           <div id="dropTitle" class="drop-title">拖入一个视频</div>
           <div id="dropMeta" class="drop-meta">MP4 / MOV / MKV · 点击也可以选择</div>
@@ -29,9 +29,9 @@
         <div class="mode-wrap">
           <div class="field-label">训练类型</div>
           <div class="segmented" role="radiogroup" aria-label="训练类型">
-            <label><input type="radio" name="mode" value="auto" checked /><span>AUTO</span></label>
-            <label><input type="radio" name="mode" value="style" /><span>风格</span></label>
-            <label><input type="radio" name="mode" value="character" /><span>人物</span></label>
+            <label><input type="radio" name="mode" value="auto" checked aria-label="自动训练模式" /><span>AUTO</span></label>
+            <label><input type="radio" name="mode" value="style" aria-label="风格训练模式" /><span>风格</span></label>
+            <label><input type="radio" name="mode" value="character" aria-label="人物训练模式" /><span>人物</span></label>
           </div>
           <div id="modeHint" class="hint">自动模式：V1 先按风格数据集流程运行，后续接角色聚类。</div>
         </div>
@@ -50,6 +50,11 @@
         </details>
 
         <button id="submitBtn" class="primary" type="submit">开始训练</button>
+        <div id="uploadFeedback" class="upload-feedback hidden" role="status" aria-live="polite">
+          <div><span id="uploadLabel">正在上传到本机</span><strong id="uploadPercent">0%</strong></div>
+          <div class="upload-track"><div id="uploadBar" class="upload-bar"></div></div>
+          <small id="uploadDetail">请保持页面打开</small>
+        </div>
         <div id="formError" class="error" role="alert"></div>
       </form>
     </section>
@@ -64,16 +69,23 @@
         <div id="percent" class="percent">0%</div>
       </div>
 
-      <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+      <div id="progressTrack" class="progress-track" role="progressbar" aria-label="任务总进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progressBar" class="progress-bar"></div></div>
 
       <section class="stage-panel" aria-label="任务阶段">
         <div class="stage-item" data-stage="分析视频"><span class="stage-dot"></span><span>分析视频</span></div>
-        <div class="stage-item" data-stage="检查图片"><span class="stage-dot"></span><span>检查数据集</span></div>
+        <div class="stage-item" data-stage="抽取候选帧"><span class="stage-dot"></span><span>提取与筛选画面</span></div>
+        <div class="stage-item" data-stage="检查训练图片"><span class="stage-dot"></span><span>审核裁切</span></div>
+        <div class="stage-item" data-stage="生成图片描述"><span class="stage-dot"></span><span>视觉打标</span></div>
+        <div class="stage-item" data-stage="检查图片描述"><span class="stage-dot"></span><span>审核描述</span></div>
         <div class="stage-item" data-stage="启动云 GPU"><span class="stage-dot"></span><span>启动云 GPU</span></div>
         <div class="stage-item" data-stage="等待 SSH"><span class="stage-dot"></span><span>连接训练环境</span></div>
+        <div class="stage-item" data-stage="准备云环境"><span class="stage-dot"></span><span>准备云环境</span></div>
         <div class="stage-item" data-stage="上传训练数据"><span class="stage-dot"></span><span>上传训练数据</span></div>
         <div class="stage-item" data-stage="云端训练 LoRA"><span class="stage-dot"></span><span>云端训练 LoRA</span></div>
-        <div class="stage-live"><span id="elapsedLabel">已耗时 0 秒</span><span id="liveDetail">等待状态更新</span></div>
+        <div class="stage-item" data-stage="下载训练结果"><span class="stage-dot"></span><span>下载与校验结果</span></div>
+        <div class="stage-item" data-stage="释放云 GPU"><span class="stage-dot"></span><span>释放 GPU</span></div>
+        <div class="stage-live" role="status" aria-live="polite"><span id="elapsedLabel">任务耗时 0 秒</span><span id="updateLabel">等待首次更新</span></div>
+        <div id="liveDetail" class="live-detail">等待状态更新</div>
         <div id="cloudLive" class="cloud-live">仙宫云：正在读取余额与实例状态…</div>
       </section>
 
@@ -140,6 +152,6 @@
       <button id="newJob" class="ghost hidden">新建任务</button>
     </section>
   </main>
-  <script src="/static/app.js?v=20260916-cloud-balance"></script>
+  <script src="/static/app.js?v=20260916-progress-audit"></script>
 </body>
 </html>

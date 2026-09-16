@@ -95,6 +95,14 @@ class FakeExecutor:
         self.calls.append(('run', command, timeout))
         if self.fail_training and 'train_dataset.py' in command:
             raise RuntimeError('remote failed')
+        return __import__('subprocess').CompletedProcess(command, 0, '', '')
+
+    def run_with_heartbeat(self, command, timeout, heartbeat, interval=10):
+        self.calls.append(('run_with_heartbeat', command, timeout, interval))
+        heartbeat(10)
+        if self.fail_training and 'train_dataset.py' in command:
+            raise RuntimeError('remote failed')
+        return __import__('subprocess').CompletedProcess(command, 0, '', '')
 
     def upload(self, sources, remote_dir, timeout):
         self.calls.append(('upload', sources, remote_dir, timeout))

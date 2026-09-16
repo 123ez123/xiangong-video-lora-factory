@@ -103,6 +103,8 @@ class XiangongCloudTrainer(Trainer):
 
             remote_dir = f"{project}/data/remote-jobs/{req.job_dir.name}"
             release = req.job_dir / 'cloud-release.zip'
+            if req.progress:
+                req.progress('同步训练程序', 78, '正在同步训练脚本与云端配置')
             self.release_builder(release)
             executor.upload([release], '/tmp', timeout=settings.training_timeout_seconds)
             remote_release = f'/tmp/{release.name}'
@@ -114,13 +116,15 @@ class XiangongCloudTrainer(Trainer):
             )
             release.unlink(missing_ok=True)
             event('code_synced')
+            if req.progress:
+                req.progress('准备云环境', 79, '正在检查云端 Python 环境与依赖')
             executor.run(
                 f"test -x {shlex.quote(project + '/.venv/bin/python')} || "
                 f"(cd {shlex.quote(project)} && bash scripts/install_cloud.sh)",
                 timeout=settings.training_timeout_seconds,
             )
             if req.progress:
-                req.progress('上传训练数据', 78, '正在通过 SSH 上传训练图片与 Caption')
+                req.progress('上传训练数据', 80, '正在通过 SSH 上传训练图片与 Caption')
             executor.upload([req.job_dir / 'training', req.metadata_csv], remote_dir,
                             timeout=settings.training_timeout_seconds)
             event('dataset_uploaded', remote_dir=remote_dir)
@@ -134,9 +138,37 @@ class XiangongCloudTrainer(Trainer):
             )
             if req.progress:
                 req.progress('云端训练 LoRA', 82, '特征缓存与 LoRA 训练正在仙宫云执行')
-            executor.run(command, timeout=settings.training_timeout_seconds)
+
+            best_loss: float | None = None
+            remote_log = remote_dir + '/cloud-training.log'
+
+            def training_heartbeat(elapsed: float) -> None:
+                nonlocal best_loss
+                minutes, seconds = divmod(int(elapsed), 60)
+                metric = ''
+                try:
+                    tail = executor.run(f"tail -c 12000 {shlex.quote(remote_log)} 2>/dev/null || true", timeout=20).stdout
+                    losses = [float(value) for value in re.findall(
+                        r'(?:train[_ ]?loss|loss)[\s=:"\']+([0-9]+(?:\.[0-9]+)?)', tail, re.IGNORECASE
+                    )]
+                    if losses:
+                        current = losses[-1]
+                        best_loss = min([best_loss] + losses) if best_loss is not None else min(losses)
+                        metric = f' · 当前 loss {current:.4f} · 最佳 {best_loss:.4f}'
+                except RuntimeError:
+                    pass
+                progress = 82 + min(12, int(elapsed / max(settings.training_timeout_seconds, 1) * 12))
+                if req.progress:
+                    req.progress('云端训练 LoRA', progress, f'已运行 {minutes:02d}:{seconds:02d}{metric}')
+
+            executor.run_with_heartbeat(
+                command, timeout=settings.training_timeout_seconds,
+                heartbeat=training_heartbeat, interval=10,
+            )
             event('training_finished')
 
+            if req.progress:
+                req.progress('下载训练结果', 96, '训练完成，正在下载并校验 LoRA 文件')
             if (req.job_dir / 'final').exists():
                 shutil.rmtree(req.job_dir / 'final')
             executor.download(f'{remote_dir}/final', req.job_dir, timeout=settings.training_timeout_seconds)
@@ -155,6 +187,8 @@ class XiangongCloudTrainer(Trainer):
         finally:
             if settings.cloud_auto_release_gpu:
                 try:
+                    if req.progress:
+                        req.progress('释放云 GPU', 99, '正在关机并释放 GPU，停止计费')
                     client.shutdown_release_gpu(instance_id)
                     event('release_gpu_requested')
                     client.wait_for_status(instance_id, {'shutdown', 'destroyed'}, settings.cloud_ready_timeout_seconds)

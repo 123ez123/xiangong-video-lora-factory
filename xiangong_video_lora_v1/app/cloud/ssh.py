@@ -3,7 +3,9 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
+from typing import Callable
 
 
 class SSHExecutor:
@@ -36,6 +38,28 @@ class SSHExecutor:
     def run(self, command: str, timeout: int) -> subprocess.CompletedProcess[str]:
         result = subprocess.run(['ssh', *self._options(), self.target, command], text=True,
                                 capture_output=True, timeout=timeout)
+        if result.returncode:
+            raise RuntimeError(f'云端命令失败 ({result.returncode}): {result.stderr[-2000:]}')
+        return result
+
+    def run_with_heartbeat(self, command: str, timeout: int,
+                           heartbeat: Callable[[float], None], interval: float = 10) -> subprocess.CompletedProcess[str]:
+        args = ['ssh', *self._options(), self.target, command]
+        process = subprocess.Popen(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        started = time.monotonic()
+        while True:
+            elapsed = time.monotonic() - started
+            remaining = timeout - elapsed
+            if remaining <= 0:
+                process.kill()
+                stdout, stderr = process.communicate()
+                raise TimeoutError(f'云端命令超时: {stderr[-2000:]}')
+            try:
+                stdout, stderr = process.communicate(timeout=min(interval, remaining))
+                break
+            except subprocess.TimeoutExpired:
+                heartbeat(elapsed)
+        result = subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
         if result.returncode:
             raise RuntimeError(f'云端命令失败 ({result.returncode}): {result.stderr[-2000:]}')
         return result

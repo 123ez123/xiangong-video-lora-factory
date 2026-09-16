@@ -112,12 +112,14 @@ def run_job(job_id: str) -> None:
         continue_training(job_id)
     except Exception as exc:
         (job_dir / 'failure.log').write_text(traceback.format_exc(), encoding='utf8')
+        failed_stage = (store.get(job_id).stage if store.get(job_id) else '处理任务')
         store.update(
             job_id,
             status="failed",
             stage="失败",
             message=str(exc),
             error=traceback.format_exc(),
+            stats={'failed_stage': failed_stage},
         )
 
 
@@ -175,12 +177,14 @@ def continue_training(job_id: str) -> None:
         start_model_training(job_id)
     except Exception as exc:
         (job_dir / 'failure.log').write_text(traceback.format_exc(), encoding='utf8')
+        failed_stage = (store.get(job_id).stage if store.get(job_id) else '生成图片描述')
         store.update(
             job_id,
             status="failed",
             stage="失败",
             message=str(exc),
             error=traceback.format_exc(),
+            stats={'failed_stage': failed_stage},
         )
 
 
@@ -215,10 +219,12 @@ def start_model_training(job_id: str, trainer=None) -> None:
         })
     except Exception as exc:
         (job_dir / 'failure.log').write_text(traceback.format_exc(), encoding='utf8')
+        failed_stage = (store.get(job_id).stage if store.get(job_id) else '训练 LoRA')
         store.update(
             job_id,
             status="failed",
             stage="失败",
             message=str(exc),
             error=traceback.format_exc(),
+            stats={'failed_stage': failed_stage},
         )

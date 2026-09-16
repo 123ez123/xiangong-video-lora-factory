@@ -15,13 +15,23 @@ let activeJobCreatedAt = null;
 let lastCloudStatusAt = 0;
 let cloudStatusLoading = false;
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {...options, signal: controller.signal});
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function updateCloudStatus(force = false) {
   const now = Date.now();
   if (cloudStatusLoading || (!force && now - lastCloudStatusAt < 10000)) return;
   cloudStatusLoading = true;
   lastCloudStatusAt = now;
   try {
-    const response = await fetch('/api/cloud/status');
+    const response = await fetchWithTimeout('/api/cloud/status', {}, 20000);
     const cloud = await response.json();
     if (!response.ok || cloud.reachable === false) throw new Error(cloud.error || '暂时无法连接');
     const balance = Number.isFinite(Number(cloud.balance)) ? `余额 ¥${Number(cloud.balance).toFixed(2)}` : '余额未知';
@@ -35,20 +45,70 @@ async function updateCloudStatus(force = false) {
   }
 }
 
-const stageOrder = ['分析视频', '检查图片', '启动云 GPU', '等待 SSH', '上传训练数据', '云端训练 LoRA'];
+const stageOrder = [
+  '分析视频', '抽取候选帧', '检查训练图片', '生成图片描述', '检查图片描述',
+  '启动云 GPU', '等待 SSH', '准备云环境', '上传训练数据', '云端训练 LoRA',
+  '下载训练结果', '释放云 GPU'
+];
+
+function formatDuration(seconds) {
+  const value = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(value / 3600);
+  const minutes = Math.floor((value % 3600) / 60);
+  const secs = value % 60;
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}` : `${minutes}:${String(secs).padStart(2, '0')}`;
+}
+
+function formatAge(seconds) {
+  if (seconds < 60) return `${seconds} 秒前`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+  return `${Math.floor(seconds / 3600)} 小时前`;
+}
+
+function resolveStage(job) {
+  const aliases = {
+    '整理训练集': '抽取候选帧', '同步训练程序': '准备云环境', '校验训练环境': '准备云环境',
+    '缓存训练特征': '云端训练 LoRA', '训练 LoRA': '云端训练 LoRA', '校验训练产物': '下载训练结果',
+    '准备训练': '上传训练数据'
+  };
+  const reportedStage = job.status === 'failed' && job.stats?.failed_stage ? job.stats.failed_stage : job.stage;
+  const direct = stageOrder.find(stage => (reportedStage || '').includes(stage));
+  if (direct) return direct;
+  const alias = Object.entries(aliases).find(([source]) => (reportedStage || '').includes(source));
+  if (alias) return alias[1];
+  const progress = Number(job.progress || 0);
+  if (progress < 20) return '分析视频';
+  if (progress < 65) return '抽取候选帧';
+  if (progress < 69) return '检查训练图片';
+  if (progress < 72) return '生成图片描述';
+  if (progress < 75) return '检查图片描述';
+  if (progress < 77) return '启动云 GPU';
+  if (progress < 79) return '等待 SSH';
+  if (progress < 80) return '准备云环境';
+  if (progress < 82) return '上传训练数据';
+  if (progress < 96) return '云端训练 LoRA';
+  if (progress < 99) return '下载训练结果';
+  return '释放云 GPU';
+}
+
 function updateStagePanel(job) {
   activeJobCreatedAt = activeJobCreatedAt || job.created_at;
-  const current = job.stage || '';
-  const index = stageOrder.findIndex(stage => current.includes(stage));
-  const terminal = ['completed', 'dryrun_done'].includes(job.status);
+  const current = resolveStage(job);
+  const index = stageOrder.indexOf(current);
+  const completed = job.status === 'completed';
+  const localDone = job.status === 'dryrun_done';
   document.querySelectorAll('.stage-item').forEach((item, i) => {
-    item.classList.toggle('done', terminal || (index >= 0 && i < index));
-    item.classList.toggle('active', !terminal && index >= 0 && i === index);
+    const done = completed || (localDone && i <= 4) || (index >= 0 && i < index);
+    item.classList.toggle('done', done);
+    item.classList.toggle('active', !completed && !localDone && index >= 0 && i === index);
     item.classList.toggle('failed', job.status === 'failed' && i === Math.max(index, 0));
   });
   const elapsed = activeJobCreatedAt ? Math.max(0, Math.round((Date.now() - Date.parse(activeJobCreatedAt)) / 1000)) : 0;
-  $("elapsedLabel").textContent = `已耗时 ${elapsed} 秒`;
+  const updatedAgo = job.updated_at ? Math.max(0, Math.round((Date.now() - Date.parse(job.updated_at)) / 1000)) : 0;
+  $("elapsedLabel").textContent = `任务耗时 ${formatDuration(elapsed)}`;
+  $("updateLabel").textContent = updatedAgo < 5 ? '刚刚更新' : `最近更新 ${formatAge(updatedAgo)}`;
   $("liveDetail").textContent = job.message || '等待状态更新';
+  $("liveDetail").classList.toggle('waiting', !['completed', 'dryrun_done', 'failed', 'review_required'].includes(job.status));
 }
 
 async function checkHealth() {
@@ -95,13 +155,37 @@ form.addEventListener('submit', async (e) => {
   $("formError").textContent = '';
   if (!video.files[0]) { $("formError").textContent = '请先选择视频。'; return; }
   submitBtn.disabled = true;
-  submitBtn.textContent = '上传中…';
+  submitBtn.textContent = '正在上传 0%';
+  $("uploadFeedback").classList.remove('hidden');
+  $("uploadBar").style.width = '0%';
+  $("uploadPercent").textContent = '0%';
   const fd = new FormData(form);
   fd.set('video', video.files[0]);
+  const uploadStarted = Date.now();
+  const uploadClock = setInterval(() => {
+    $("uploadDetail").textContent = `已用时 ${formatDuration((Date.now() - uploadStarted) / 1000)} · 正在上传到本机，请保持页面打开`;
+  }, 1000);
   try {
-    const r = await fetch('/api/jobs', { method:'POST', body:fd });
-    const d = await r.json();
-    if(!r.ok) throw new Error(d.detail || '创建任务失败');
+    const d = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/jobs');
+      xhr.upload.addEventListener('progress', event => {
+        if (!event.lengthComputable) return;
+        const percent = Math.min(100, Math.round(event.loaded / event.total * 100));
+        submitBtn.textContent = `正在上传 ${percent}%`;
+        $("uploadPercent").textContent = `${percent}%`;
+        $("uploadBar").style.width = `${percent}%`;
+        $("uploadLabel").textContent = percent === 100 ? '上传完成，正在创建任务' : '正在上传到本机';
+      });
+      xhr.addEventListener('load', () => {
+        let payload = {};
+        try { payload = JSON.parse(xhr.responseText || '{}'); } catch {}
+        if (xhr.status < 200 || xhr.status >= 300) reject(new Error(payload.detail || '创建任务失败'));
+        else resolve(payload);
+      });
+      xhr.addEventListener('error', () => reject(new Error('上传连接中断，请检查本地服务后重试')));
+      xhr.send(fd);
+    });
     $("createView").classList.add('hidden');
     $("progressView").classList.remove('hidden');
     localStorage.setItem('activeJob', d.job_id);
@@ -110,6 +194,9 @@ form.addEventListener('submit', async (e) => {
     $("formError").textContent = err.message;
     submitBtn.disabled = false;
     submitBtn.textContent = '开始训练';
+    $("uploadFeedback").classList.add('hidden');
+  } finally {
+    clearInterval(uploadClock);
   }
 });
 
@@ -125,6 +212,7 @@ async function poll(jobId){
     $("jobMessage").textContent = j.message || '';
     $("percent").textContent = `${j.progress || 0}%`;
     $("progressBar").style.width = `${j.progress || 0}%`;
+    $("progressTrack").setAttribute('aria-valuenow', String(j.progress || 0));
     $("sceneCount").textContent = j.stats?.scenes ?? '—';
     $("frameCount").textContent = j.stats?.selected_frames ?? '—';
     $("subtitleCount").textContent = j.stats?.subtitle_flagged ?? '—';
@@ -160,7 +248,7 @@ async function poll(jobId){
         // accepts this retry path.
         const cloudRetryable = j.message?.includes('GPU') || j.message?.includes('云');
         if (cloudRetryable) {
-          const cloud = await fetch('/api/cloud/status').then(r => r.json());
+          const cloud = await fetchWithTimeout('/api/cloud/status', {}, 20000).then(r => r.json());
           const button = $("cloudTrainBtn");
           button.dataset.jobId = jobId;
           button.dataset.price = cloud.price_per_hour ?? '';
@@ -188,7 +276,7 @@ async function poll(jobId){
         $("downloadBtn").href = `/api/jobs/${jobId}/${j.status === 'completed' ? 'lora' : 'dataset'}`;
         $("cloudTrainBtn").classList.add('hidden');
         if (j.status === 'dryrun_done' && !templateData && Number(j.stats?.selected_frames || 0) >= 10) {
-          const cloud = await fetch('/api/cloud/status').then(r => r.json());
+          const cloud = await fetchWithTimeout('/api/cloud/status', {}, 20000).then(r => r.json());
           const button = $("cloudTrainBtn");
           button.dataset.jobId = jobId;
           button.dataset.price = cloud.price_per_hour ?? '';
@@ -497,16 +585,17 @@ $("cloudTrainBtn").addEventListener('click', async () => {
   if (!confirm(`${price}${balance}训练完成或失败后将自动关机释放 GPU。确认开始？`)) return;
   button.disabled = true;
   button.textContent = '正在提交…';
-  const response = await fetch(`/api/jobs/${button.dataset.jobId}/cloud-train`, {method:'POST'});
-  const data = await response.json();
-  if (!response.ok) {
+  try {
+    const response = await fetchWithTimeout(`/api/jobs/${button.dataset.jobId}/cloud-train`, {method:'POST'}, 20000);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || '云训练提交失败');
+    $("resultCard").classList.add('hidden');
+    poll(button.dataset.jobId);
+  } catch (error) {
     button.disabled = false;
-    button.textContent = '开始仙宫云训练（会产生费用）';
-    $("jobMessage").textContent = data.detail || '云训练提交失败';
-    return;
+    button.textContent = '重新提交仙宫云训练';
+    $("jobMessage").textContent = error.name === 'AbortError' ? '提交超时，请检查本地服务后重试' : error.message;
   }
-  $("resultCard").classList.add('hidden');
-  poll(button.dataset.jobId);
 });
 
 $("newJob").addEventListener('click', () => { localStorage.removeItem('activeJob'); location.reload(); });
